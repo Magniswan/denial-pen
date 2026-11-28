@@ -203,6 +203,11 @@ boundaries may change before 1.0.
 
 ### Fixed
 
+- A window restored on a phone or tablet no longer stays frozen on its last
+  frame. A window that drew while minimized, as Chrome does, now shows that
+  frame as soon as it is restored. Until then Denial kept showing the older
+  frame and held its buffer, and Chrome draws again only once it gets that
+  buffer back ([#297](https://github.com/denialwm/denial/issues/297)).
 - Input devices exist from the start of a session: after a restart or a
   resume, the touchscreen, keyboards and pointers were added only when some
   other input or udev event arrived, so until then the shell saw no keyboard
