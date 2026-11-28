@@ -203,6 +203,11 @@ boundaries may change before 1.0.
 
 ### Fixed
 
+- Input devices exist from the start of a session: after a restart or a
+  resume, the touchscreen, keyboards and pointers were added only when some
+  other input or udev event arrived, so until then the shell saw no keyboard
+  and no pointer. The log names each device added or removed
+  ([#297](https://github.com/denialwm/denial/issues/297)).
 - The on-screen keyboard types the character on its key whatever the
   keyboard layout. It used to type through US key positions, so with French
   set `a` typed `q`. A character the layout reaches only with AltGr, such as
