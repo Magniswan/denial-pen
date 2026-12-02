@@ -208,6 +208,10 @@ pub(super) fn plane_state_for_mode_and_source(
     transform: Transform,
 ) -> PlaneState<'static> {
     let (width, height) = mode.size();
+    // Topology validation checks the same native mode before creating surfaces.
+    let viewport =
+        super::output_viewport::for_mode(&scanout.output.name, u32::from(width), u32::from(height))
+            .expect("the scanout viewport was validated with the output topology");
     PlaneState {
         handle: scanout.surface.plane(),
         config: Some(PlaneConfig {
@@ -215,8 +219,9 @@ pub(super) fn plane_state_for_mode_and_source(
                 (source.x as f64, source.y as f64).into(),
                 (source.width as f64, source.height as f64).into(),
             ),
-            dst: Rectangle::<i32, Physical>::from_size(
-                (i32::from(width), i32::from(height)).into(),
+            dst: Rectangle::<i32, Physical>::new(
+                (viewport.x as i32, viewport.y as i32).into(),
+                (viewport.width as i32, viewport.height as i32).into(),
             ),
             transform,
             alpha: scanout.plane_properties.smithay_opaque_alpha,

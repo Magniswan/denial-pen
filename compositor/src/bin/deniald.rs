@@ -126,6 +126,8 @@ mod output_policy;
 mod output_scheduler;
 #[path = "deniald/output_topology.rs"]
 mod output_topology;
+#[path = "deniald/output_viewport.rs"]
+mod output_viewport;
 #[path = "deniald/plugin_actions.rs"]
 mod plugin_actions;
 #[cfg(feature = "flutter")]

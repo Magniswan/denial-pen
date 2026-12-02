@@ -949,6 +949,7 @@ fn output_specs(
         let mode: OutputMode = output.mode.into();
         let width = u32::try_from(mode.size.w)?;
         let height = u32::try_from(mode.size.h)?;
+        let viewport = super::output_viewport::for_mode(&output.name, width, height)?;
         let configured_position = configuration.positions.get(&output.name).copied();
         let scale_120 = configuration
             .scales_120
@@ -960,7 +961,7 @@ fn output_specs(
                 id: output.id,
                 name: output.name.clone(),
                 position: configured_position.unwrap_or(LogicalPoint::new(0, 0)),
-                mode: PixelSize::new(width, height),
+                mode: PixelSize::new(viewport.width, viewport.height),
                 scale_120,
                 refresh_millihz: u32::try_from(mode.refresh)?,
                 transform: output.transform,
