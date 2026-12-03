@@ -369,9 +369,15 @@ pub(super) fn output_control_state(
                     default_scale_120(&connector.info, (mode.width, mode.height))
                 })
             });
-        let (logical_width, logical_height) = fallback_mode.map_or((0, 0), |mode| {
-            logical_size_for_control(mode, scale_120, transform)
-        });
+        let (logical_width, logical_height) = match spec {
+            Some(output) => {
+                let rect = output.logical_rect();
+                (rect.width.ceil() as u32, rect.height.ceil() as u32)
+            }
+            None => fallback_mode.map_or((0, 0), |mode| {
+                logical_size_for_control(mode, scale_120, transform)
+            }),
+        };
         // Output control speaks in persistent layout coordinates. The live
         // topology is rebased independently, so publishing `spec.position`
         // first would turn that transient origin shift into configuration the
