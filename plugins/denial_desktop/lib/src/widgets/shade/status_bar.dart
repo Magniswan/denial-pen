@@ -18,6 +18,7 @@ import 'package:denial_flutter_sdk/tokens.dart';
 
 import 'shade_expansion_motion.dart';
 import 'shade_reference_geometry.dart';
+import 'shade_header_layout.dart';
 import 'status_glyphs.dart';
 
 /// The status row's geometry and its path into the shade header, shared by
@@ -25,15 +26,22 @@ import 'status_glyphs.dart';
 class _StatusGeometry {
   _StatusGeometry.of(BuildContext context)
     : topPadding = MediaQuery.paddingOf(context).top,
-      referenceScale = colorOsShadeScaleForViewport(MediaQuery.sizeOf(context));
+      referenceScale = colorOsShadeScaleForViewport(MediaQuery.sizeOf(context)),
+      header = ShadeHeaderLayout(
+        height: MediaQuery.sizeOf(context).height,
+        scale: colorOsShadeScaleForViewport(MediaQuery.sizeOf(context)),
+        topPadding: MediaQuery.paddingOf(context).top,
+        textScale: MediaQuery.textScalerOf(context).scale(1),
+      );
 
   final double topPadding;
   final double referenceScale;
+  final ShadeHeaderLayout header;
 
   double get collapsedTop => topPadding + 10;
   static const collapsedHeight = ReferenceShellMetrics.statusBarHeight - 18;
-  double get expandedTop => math.max(40 * referenceScale, topPadding);
-  double get expandedHeight => 18 * referenceScale;
+  double get expandedTop => header.statusTop;
+  double get expandedHeight => header.statusHeight;
 
   /// The closed bar's strip; the open shade's header row reaches lower.
   double get closedHitHeight =>
@@ -74,15 +82,21 @@ class _StatusGeometry {
   List<Widget> _clock(BuildContext context, double fraction, Color color) {
     const clockSize = ShadeHeaderClock.fontSize;
     final clockStartTop = collapsedTop + (collapsedHeight - clockSize) / 2;
-    final clockEndTop =
-        expandedTop +
-        expandedHeight +
-        ShadeHeaderClock.statusGap * referenceScale;
+    final clockEndTop = header.contentTop;
     final clockTop = clockStartTop + (clockEndTop - clockStartTop) * fraction;
     final clockStart =
         20 + (ShadeHeaderClock.inset * referenceScale - 20) * fraction;
-    final clockScale = 1 + (ShadeHeaderClock.expandedScale - 1) * fraction;
+    final clockScale = 1 + (header.clockFontSize / clockSize - 1) * fraction;
     final dateAlpha = unit((fraction - 0.6) / 0.4);
+    final view = MediaQuery.sizeOf(context);
+    final dateWidth = view.width > view.height
+        ? math.min(
+            colorOsReferenceShortSide *
+                colorOsLandscapeColumnGrowth *
+                referenceScale,
+            view.width / 2,
+          )
+        : view.width;
     return [
       PositionedDirectional(
         start: clockStart,
@@ -96,8 +110,13 @@ class _StatusGeometry {
       if (dateAlpha > 0)
         PositionedDirectional(
           start: clockStart,
-          top: clockTop + clockSize * clockScale + ShadeHeaderClock.dateGap,
+          end: view.width - dateWidth + clockStart,
+          top:
+              clockTop +
+              clockSize * clockScale * header.textScale +
+              header.dateGap,
           child: _StatusDate(
+            fontSize: header.dateFontSize,
             color: context.shellColors.textSecondary.withValues(
               alpha: context.shellColors.textSecondary.a * dateAlpha,
             ),
@@ -353,9 +372,10 @@ class _StatusClock extends ConsumerWidget {
 }
 
 class _StatusDate extends ConsumerWidget {
-  const _StatusDate({required this.color});
+  const _StatusDate({required this.color, required this.fontSize});
 
   final Color color;
+  final double fontSize;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -363,9 +383,10 @@ class _StatusDate extends ConsumerWidget {
     return Text(
       localizedLongDate(context, now),
       maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: ShellText.base.copyWith(
         color: color,
-        fontSize: ShadeHeaderClock.dateFontSize,
+        fontSize: fontSize,
         height: 1,
         fontWeight: FontWeight.w500,
       ),

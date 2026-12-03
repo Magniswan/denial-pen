@@ -118,11 +118,18 @@ class QuickSettingsTiles extends StatelessWidget {
             .clamp(0.0, 1.0)
             .toDouble();
         final gutter = QuickSettingsGridMetrics.gutter * scale;
-        final capsule = QuickSettingsGridMetrics.capsule * scale * heightFactor;
-        final row =
-            capsule +
-            (QuickSettingsGridMetrics.row - QuickSettingsGridMetrics.capsule) *
-                scale;
+        final inverseScale = ShadeReferenceGeometry.inverseScaleOf(context);
+        final textScale = MediaQuery.textScalerOf(context).scale(1);
+        // Text and glyphs keep native size while the grid geometry scales.
+        // Reserve their real height rather than shrinking the label band.
+        final capsule = math.max(
+          QuickSettingsGridMetrics.capsule * scale * heightFactor,
+          math.max(
+            44 * inverseScale,
+            (14 * 1.08 + 10.5) * textScale + 3 + 12 * inverseScale,
+          ),
+        );
+        final row = capsule + math.max(14 * scale, 4 + 10 * textScale);
         final column = (width - gutter * 3) / 4;
         final pitch = column + gutter;
         final wide = column * 2 + gutter;
@@ -542,7 +549,11 @@ class _QuickTileState extends State<QuickTile>
               on,
               radius,
               visualScale,
-              height - (row - QuickSettingsGridMetrics.capsule),
+              height -
+                  math.max(
+                    14,
+                    4 + 10 * MediaQuery.textScalerOf(context).scale(1),
+                  ),
             ),
           ),
         );
@@ -1105,6 +1116,7 @@ class _RoundButtonState extends State<_RoundButton> {
   Widget build(BuildContext context) {
     final enabled = widget.onPressed != null;
     final theme = ShellTheme.of(context);
+    final inverseScale = ShadeReferenceGeometry.inverseScaleOf(context);
     final accent = theme.accent;
     final radius = theme.borderRadius(18);
     final surface = DecoratedBox(
@@ -1118,8 +1130,8 @@ class _RoundButtonState extends State<_RoundButton> {
             : Border.all(color: context.shellColors.hairlineSoft),
       ),
       child: SizedBox(
-        width: 36,
-        height: 36,
+        width: 44 * inverseScale,
+        height: 44 * inverseScale,
         child: Icon(
           widget.icon,
           color: context.shellColors.panelText,

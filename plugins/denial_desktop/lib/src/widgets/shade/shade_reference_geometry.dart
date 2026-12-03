@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'shade_header_layout.dart';
+
 // The reference device renders its 1220 px-wide panel at Android's configured
 // 480 dpi density, which is exactly 406 2/3 dp.
 const double colorOsReferenceShortSide = 1220 / 3;
@@ -7,6 +9,7 @@ const double colorOsReferenceShortSide = 1220 / 3;
 /// The largest scale of a landscape shade: its columns stay phone-sized
 /// beside Denial's native text however large the screen is.
 const double colorOsLandscapeMaxScale = 1.25;
+const double colorOsLandscapeColumnGrowth = 1.5;
 
 /// Maps a viewport to the shared shade reference geometry. A portrait shade
 /// spans the width; a landscape one is two phone-wide columns.
@@ -39,6 +42,17 @@ class ShadeReferenceGeometry extends InheritedWidget {
       1;
 
   static double inverseScaleOf(BuildContext context) => 1 / scaleOf(context);
+
+  static ShadeHeaderLayout headerOf(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final scale = scaleOf(context);
+    return ShadeHeaderLayout(
+      height: media.size.height * scale,
+      scale: scale,
+      topPadding: media.padding.top * scale,
+      textScale: media.textScaler.scale(1) * scale,
+    );
+  }
 
   @override
   bool updateShouldNotify(ShadeReferenceGeometry oldWidget) =>

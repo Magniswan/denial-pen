@@ -57,90 +57,97 @@ class _NotificationCenterState extends ConsumerState<NotificationCenter> {
     }
 
     return FocusTraversalGroup(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _NotificationCenterHeader(
-            showTitle: widget.showTitle,
-            unreadCount: state.unreadCount,
-            doNotDisturb: state.doNotDisturb,
-            policyLoaded: policyLoaded,
-            canClear: state.active.values.any(
-              (notification) => notification.clearable,
-            ),
-            onToggleDoNotDisturb: controller.toggleDoNotDisturb,
-            onClearAll: controller.clearAll,
-          ),
-          const SizedBox(height: 10),
-          _PrivacyModeSelector(
-            selected: state.lockPreview,
-            enabled: policyLoaded,
-            onSelected: controller.setLockPreview,
-          ),
-          const SizedBox(height: 10),
-          if (state.doNotDisturb)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 10),
-              child: _DoNotDisturbNotice(),
-            ),
-          Expanded(
-            child: rows.isEmpty
-                ? const _NotificationEmptyState()
-                : Semantics(
-                    role: .list,
-                    child: ListView.separated(
-                      key: const PageStorageKey<String>('notification-history'),
-                      itemCount: rows.length,
-                      padding: const EdgeInsets.only(bottom: 6),
-                      separatorBuilder: (_, _) => const SizedBox(height: 9),
-                      itemBuilder: (context, index) {
-                        final row = rows[index];
-                        return RepaintBoundary(
-                          key: ValueKey<Object>(row.key),
-                          child: switch (row) {
-                            NotificationGroupHeaderRow(:final group) =>
-                              _NotificationGroupHeader(
-                                group: group,
-                                onCollapse: () => groups.collapse(group.key),
-                              ),
-                            NotificationGroupRow(:final group) =>
-                              DesktopNotificationSwipeDismiss(
-                                enabled: group.clearable,
-                                onDismiss: () => controller
-                                    .dismissGroupFromHistory(group.key),
-                                child: NotificationCard(
-                                  notification: group.newest.notification,
-                                  compact: true,
-                                  group: group,
-                                  onExpandGroup: () => groups.expand(group.key),
-                                ),
-                              ),
-                            NotificationRow(:final record) =>
-                              DesktopNotificationSwipeDismiss(
-                                enabled: record.notification.clearable,
-                                onDismiss: () => controller.dismissFromHistory(
-                                  record.notification.id,
-                                ),
-                                child: NotificationCard(
-                                  notification: record.notification,
-                                  compact: true,
-                                  onDefaultAction: () => openNotification(
-                                    ref,
-                                    record.notification.id,
-                                  ),
-                                  onAction: (actionKey) =>
-                                      controller.invokeAction(
-                                        record.notification.id,
-                                        actionKey,
-                                      ),
-                                ),
-                              ),
-                          },
-                        );
-                      },
-                    ),
+      child: CustomScrollView(
+        key: const PageStorageKey<String>('notification-history'),
+        primary: false,
+        slivers: [
+          // On a short panel these controls must scroll with the history:
+          // fixed headers previously consumed the entire list viewport.
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _NotificationCenterHeader(
+                  showTitle: widget.showTitle,
+                  unreadCount: state.unreadCount,
+                  doNotDisturb: state.doNotDisturb,
+                  policyLoaded: policyLoaded,
+                  canClear: state.active.values.any(
+                    (notification) => notification.clearable,
                   ),
+                  onToggleDoNotDisturb: controller.toggleDoNotDisturb,
+                  onClearAll: controller.clearAll,
+                ),
+                const SizedBox(height: 10),
+                _PrivacyModeSelector(
+                  selected: state.lockPreview,
+                  enabled: policyLoaded,
+                  onSelected: controller.setLockPreview,
+                ),
+                const SizedBox(height: 10),
+                if (state.doNotDisturb)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 10),
+                    child: _DoNotDisturbNotice(),
+                  ),
+              ],
+            ),
           ),
+          if (rows.isEmpty)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: _NotificationEmptyState(),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.only(bottom: 6),
+              sliver: SliverList.separated(
+                itemCount: rows.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 9),
+                itemBuilder: (context, index) {
+                  final row = rows[index];
+                  return RepaintBoundary(
+                    key: ValueKey<Object>(row.key),
+                    child: switch (row) {
+                      NotificationGroupHeaderRow(:final group) =>
+                        _NotificationGroupHeader(
+                          group: group,
+                          onCollapse: () => groups.collapse(group.key),
+                        ),
+                      NotificationGroupRow(:final group) =>
+                        DesktopNotificationSwipeDismiss(
+                          enabled: group.clearable,
+                          onDismiss: () =>
+                              controller.dismissGroupFromHistory(group.key),
+                          child: NotificationCard(
+                            notification: group.newest.notification,
+                            compact: true,
+                            group: group,
+                            onExpandGroup: () => groups.expand(group.key),
+                          ),
+                        ),
+                      NotificationRow(:final record) =>
+                        DesktopNotificationSwipeDismiss(
+                          enabled: record.notification.clearable,
+                          onDismiss: () => controller.dismissFromHistory(
+                            record.notification.id,
+                          ),
+                          child: NotificationCard(
+                            notification: record.notification,
+                            compact: true,
+                            onDefaultAction: () =>
+                                openNotification(ref, record.notification.id),
+                            onAction: (actionKey) => controller.invokeAction(
+                              record.notification.id,
+                              actionKey,
+                            ),
+                          ),
+                        ),
+                    },
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );

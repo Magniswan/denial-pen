@@ -52,7 +52,7 @@ import '../../state/phone_desk.dart';
 enum ShadePage { notifications, quickSettings }
 
 /// A landscape shade's columns and tiles against a phone's.
-const double _landscapeShadeGrowth = 1.5;
+const double _landscapeShadeGrowth = colorOsLandscapeColumnGrowth;
 
 /// The scene's backdrop frosted once, when the translucent shade can show it
 /// in place of live material.
@@ -288,10 +288,9 @@ class _ShadeChrome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final padding = MediaQuery.paddingOf(context);
-    final headerTop = math.max(40.0, padding.top);
-    const statusHeight = 18.0;
-    final contentTop = headerTop + statusHeight + ShadeHeaderClock.statusGap;
+    final header = ShadeReferenceGeometry.headerOf(context);
+    final contentTop =
+        header.contentTop / ShadeReferenceGeometry.scaleOf(context);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -602,8 +601,15 @@ class _ColorOsReferenceViewport extends StatelessWidget {
           systemGestureInsets: _divideInsets(media.systemGestureInsets, scale),
         );
         return ClipRect(
-          child: Align(
+          // Align only loosens constraints: it still clamps a reference size
+          // larger than the physical viewport before the scale is painted.
+          // Give the reference child its exact layout size, then scale once.
+          child: OverflowBox(
             alignment: Alignment.topLeft,
+            minWidth: referenceSize.width,
+            maxWidth: referenceSize.width,
+            minHeight: referenceSize.height,
+            maxHeight: referenceSize.height,
             child: Transform.scale(
               scale: scale,
               alignment: Alignment.topLeft,
@@ -630,9 +636,8 @@ class _ControlCenterPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final padding = MediaQuery.paddingOf(context);
-    final view = MediaQuery.sizeOf(context);
     final scale = ShadeReferenceGeometry.scaleOf(context);
-    final compact = view.width > view.height && view.height * scale < 360;
+    final header = ShadeReferenceGeometry.headerOf(context);
     return ShadeDismissGesture(
       progress: progress,
       child: Padding(
@@ -641,7 +646,7 @@ class _ControlCenterPage extends StatelessWidget {
           children: [
             // The status bar draws the grown clock and date in this block.
             SizedBox(
-              height: (compact ? 54 : ShadeHeaderClock.blockHeight) / scale,
+              height: header.headerHeight / scale,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 28),
                 child: Align(
@@ -657,7 +662,7 @@ class _ControlCenterPage extends StatelessWidget {
                 ),
               ),
             ),
-            SizedBox(height: compact ? 6 : 16),
+            SizedBox(height: header.bodyGap / scale),
             Expanded(
               child: SingleChildScrollView(
                 primary: false,
@@ -689,6 +694,8 @@ class _NotificationCenterPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final padding = MediaQuery.paddingOf(context);
+    final scale = ShadeReferenceGeometry.scaleOf(context);
+    final header = ShadeReferenceGeometry.headerOf(context);
     final empty = ref.watch(
       desktopNotificationsProvider.select((state) => state.history.isEmpty),
     );
@@ -698,23 +705,23 @@ class _NotificationCenterPage extends ConsumerWidget {
         padding: EdgeInsets.fromLTRB(padding.left, 0, padding.right, 0),
         child: Column(
           children: [
-            SizedBox(
-              height:
-                  ShadeHeaderClock.blockHeight *
-                      ShadeReferenceGeometry.inverseScaleOf(context) +
-                  16,
-            ),
+            SizedBox(height: (header.headerHeight + header.bodyGap) / scale),
             Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  MobileNotificationHistory(
-                    progress: progress,
-                    closed: closed,
-                    active: active,
-                  ),
-                  if (empty) const _EmptyNotifications(),
-                ],
+              child: ClipRect(
+                // On short screens, scrolling cards must not cover the small
+                // clock/date block that keeps the two columns aligned.
+                clipBehavior: header.compact ? Clip.hardEdge : Clip.none,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    MobileNotificationHistory(
+                      progress: progress,
+                      closed: closed,
+                      active: active,
+                    ),
+                    if (empty) const _EmptyNotifications(),
+                  ],
+                ),
               ),
             ),
             SizedBox(height: math.max(4, padding.bottom)),
