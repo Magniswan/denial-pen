@@ -1041,7 +1041,19 @@ impl WaylandFrontend {
             // compositor-specific protocol or shell-geometry guesswork.
             let bounds = toplevel_bounds
                 .map(|bounds| super::app_scale::client_bounds(toplevel.wl_surface(), bounds));
-            toplevel.with_pending_state(|pending| pending.bounds = bounds);
+            let fit_initial = std::env::var_os("DENIAL_FIT_INITIAL_WINDOWS").is_some()
+                && !toplevel.is_initial_configure_sent();
+            toplevel.with_pending_state(|pending| {
+                pending.bounds = bounds;
+                // On the embedded panel some GTK/GPUI clients ignore
+                // xdg_toplevel.configure_bounds and start taller than the output.
+                if fit_initial
+                    && pending.size.is_none()
+                    && let Some(bounds) = bounds
+                {
+                    pending.size = Some(bounds);
+                }
+            });
         }
         #[cfg(feature = "flutter")]
         if let Some(root_surface) = self.window_root_surface(window) {

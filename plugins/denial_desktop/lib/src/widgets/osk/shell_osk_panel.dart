@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -12,6 +13,7 @@ import 'package:denial_flutter_sdk/tokens.dart';
 
 import 'package:denial_desktop/src/state/reference_shell_metrics.dart';
 import 'package:denial_desktop/src/widgets/osk/osk_layouts.dart';
+import 'package:denial_desktop/src/widgets/osk/osk_pinyin.dart';
 
 enum ShellOskKeyAction { text, key, space, backspace, enter, replace }
 
@@ -241,6 +243,11 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
 
   StreamSubscription<DenialTextPrediction>? _predictionSubscription;
   final _strip = ValueNotifier<List<String>>(const []);
+  final _pinyinPath = Platform.environment['DENIAL_OSK_PINYIN'];
+  OskPinyin? _pinyinTable;
+  bool _pinyinLoading = false;
+  bool _pinyinEnabled = false;
+  String _spelling = '';
   int _predictionSerial = 0;
 
   /// The word last asked about, and its answer once it came.
@@ -313,6 +320,7 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
 
   void _handleInput(DenialTextInputState input) {
     final previous = _input;
+    final pinyinWasAvailable = _pinyinAvailable;
     _input = input;
     final begins =
         input.active &&
@@ -323,11 +331,13 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
             previous.contentHint != input.contentHint);
     if (begins) {
       setState(_beginEditor);
-    } else if (input.inputMethod != previous?.inputMethod) {
+    } else if (input.inputMethod != previous?.inputMethod ||
+        _pinyinAvailable != pinyinWasAvailable) {
       // An input method takes the field a moment after it opens: drop the
       // sentence capital and suggestions it would turn into other words.
       setState(() {
         _requestedWord = null;
+        _clearPinyin();
         _prediction = null;
         _strip.value = const [];
         _updateAutoShift();
@@ -339,6 +349,7 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
     final input = _input;
     final active = input != null && input.active;
     _typed = '';
+    _clearPinyin();
     _typedFromStart = true;
     _ctrlArmed = false;
     _altArmed = false;
@@ -460,7 +471,8 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
     if (widget.onPredict == null || input == null || !input.active) {
       return false;
     }
-    if (input.legacy ||
+    if (_usingPinyin ||
+        input.legacy ||
         input.inputMethod ||
         input.contentHint &
                 (_ContentType.hintHidden | _ContentType.hintSensitive) !=
@@ -520,7 +532,8 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   void _handlePrediction(DenialTextPrediction prediction) {
     _languages = prediction.languages.toSet();
     final word = prediction.word;
-    if (prediction.serial != _predictionSerial ||
+    if (_usingPinyin ||
+        prediction.serial != _predictionSerial ||
         word.isEmpty ||
         word != _requestedWord) {
       return;
@@ -555,6 +568,11 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   }
 
   void _pickSuggestion(String choice) {
+    if (_usingPinyin && _spelling.isNotEmpty) {
+      widget.onKeyDown?.call();
+      _commitPinyin(choice);
+      return;
+    }
     final word = _word;
     if (word.isEmpty) return;
     widget.onKeyDown?.call();
@@ -566,6 +584,51 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
       }
       _replaceTyped(word, '$choice ');
     });
+  }
+
+  bool get _pinyinAvailable {
+    final input = _input;
+    return _pinyinPath != null &&
+        input != null &&
+        input.active &&
+        !input.legacy &&
+        !input.inputMethod &&
+        input.contentHint &
+                (_ContentType.hintHidden | _ContentType.hintSensitive) ==
+            0 &&
+        (input.contentPurpose == _ContentType.purposeNormal ||
+            input.contentPurpose == _ContentType.purposeName);
+  }
+
+  bool get _usingPinyin => _pinyinEnabled && _pinyinAvailable;
+
+  Future<void> _togglePinyin() async {
+    if (!_pinyinAvailable || _pinyinLoading) return;
+    _pinyinLoading = true;
+    try {
+      _pinyinTable ??= await OskPinyin.load(_pinyinPath!);
+    } on FileSystemException {
+      return;
+    } finally {
+      _pinyinLoading = false;
+    }
+    if (!mounted || !_pinyinAvailable) return;
+    setState(() {
+      _pinyinEnabled = !_pinyinEnabled;
+      _clearPinyin();
+      _strip.value = const [];
+    });
+  }
+
+  void _clearPinyin() {
+    if (_spelling.isEmpty) return;
+    _spelling = '';
+    _strip.value = const [];
+  }
+
+  void _commitPinyin(String text) {
+    _clearPinyin();
+    widget.onKey?.call(ShellOskKeyIntent.text(text));
   }
 
   /// The layout's own accents first, then those of the languages
@@ -757,6 +820,15 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
         : capital
         ? accent.toUpperCase()
         : accent;
+    if (_usingPinyin && spec.isLetter && accent == null && named == null) {
+      final letter = text.toLowerCase();
+      if (RegExp(r'^[a-z]$').hasMatch(letter) && _spelling.length < 32) {
+        _spelling += letter;
+        _strip.value = _pinyinTable!.candidates(_spelling);
+        return;
+      }
+    }
+    if (_spelling.isNotEmpty) _clearPinyin();
     if (text.isNotEmpty && _separators.contains(text)) {
       _sendSeparator(ShellOskKeyIntent.text(text), text);
       return;
@@ -806,7 +878,11 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
       case _OskControl.letters:
         _setLayer(_OskLayer.letters);
       case _OskControl.space:
-        _sendTyped(const ShellOskKeyIntent.space(), ' ');
+        if (_usingPinyin && _spelling.isNotEmpty) {
+          _commitPinyin(_strip.value.first);
+        } else {
+          _sendTyped(const ShellOskKeyIntent.space(), ' ');
+        }
       case _OskControl.backspace:
         _backspace();
       case _OskControl.enter:
@@ -862,6 +938,11 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   }
 
   void _backspace() {
+    if (_usingPinyin && _spelling.isNotEmpty && !_ctrlArmed && !_altArmed) {
+      _spelling = _spelling.substring(0, _spelling.length - 1);
+      _strip.value = _pinyinTable!.candidates(_spelling);
+      return;
+    }
     if (_ctrlArmed || _altArmed) {
       _sendCursorKey(
         ShellOskKeyIntent.backspace(ctrl: _ctrlArmed, alt: _altArmed),
@@ -917,6 +998,7 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
 
   /// A key after which the panel no longer knows what precedes the cursor.
   void _sendCursorKey(ShellOskKeyIntent intent) {
+    _clearPinyin();
     widget.onKey?.call(intent);
     _update(() {
       _ctrlArmed = false;
@@ -962,7 +1044,9 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   Widget build(BuildContext context) {
     final rows = _rows;
     final safeBottom = MediaQuery.paddingOf(context).bottom;
-    final suggestions = widget.predictions == null ? null : _strip;
+    final suggestions = widget.predictions == null && !_pinyinAvailable
+        ? null
+        : _strip;
     final view = MediaQuery.sizeOf(context);
     final atSides = ReferenceShellMetrics.oskShortcutsAtSides(view);
     final shortcutRow = widget.shortcuts && !atSides;
@@ -1082,6 +1166,8 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
                 builder: (context, words, _) => _SuggestionStrip(
                   words: words,
                   onSelected: _pickSuggestion,
+                  pinyinEnabled: _usingPinyin,
+                  onPinyin: _pinyinAvailable ? _togglePinyin : null,
                   shortcuts: atSides ? null : widget.shortcuts,
                   onShortcuts: _toggleShortcuts,
                 ),
@@ -1661,12 +1747,16 @@ class _SuggestionStrip extends StatelessWidget {
   const _SuggestionStrip({
     required this.words,
     required this.onSelected,
+    this.pinyinEnabled = false,
+    this.onPinyin,
     required this.shortcuts,
     required this.onShortcuts,
   });
 
   final List<String> words;
   final ValueChanged<String>? onSelected;
+  final bool pinyinEnabled;
+  final VoidCallback? onPinyin;
   final bool? shortcuts;
   final VoidCallback onShortcuts;
 
@@ -1685,7 +1775,21 @@ class _SuggestionStrip extends StatelessWidget {
     return Row(
       children: [
         // The middle suggestion stays over the space bar.
-        if (shortcuts != null) const SizedBox(width: _toggleWidth),
+        if (onPinyin != null)
+          Semantics(
+            button: true,
+            toggled: pinyinEnabled,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onPinyin,
+              child: SizedBox(
+                width: _toggleWidth,
+                child: Center(child: Text(pinyinEnabled ? '中' : '中/英')),
+              ),
+            ),
+          )
+        else if (shortcuts != null)
+          const SizedBox(width: _toggleWidth),
         for (var index = 0; index < slots.length; index++) ...[
           if (index > 0) divider,
           Expanded(

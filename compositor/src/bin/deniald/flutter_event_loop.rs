@@ -971,6 +971,7 @@ pub(super) fn run_flutter_event_loop(
         ..RuntimeState::default()
     };
     synchronize_fingerprint_unlock(&events);
+    super::dpms::install_pen_power_key(&event_loop.handle())?;
     if let Err(error) = settings_watch::install(&event_loop.handle(), &settings_path) {
         warn!(%error, path = %settings_path.display(), "could not watch Denial settings for external edits");
     }

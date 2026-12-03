@@ -339,17 +339,27 @@ class DesktopDashboardCardLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      primary: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          volume,
-          const SizedBox(height: 12),
-          powerModes,
-          SizedBox(height: _dashboardBluetoothMaxHeight, child: bluetooth),
-        ],
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < _dashboardBluetoothMaxHeight;
+        final bluetoothCard = SizedBox(
+          height: _dashboardBluetoothMaxHeight,
+          child: bluetooth,
+        );
+        return SingleChildScrollView(
+          primary: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (compact) ...[bluetoothCard, const SizedBox(height: 12)],
+              volume,
+              const SizedBox(height: 12),
+              powerModes,
+              if (!compact) bluetoothCard,
+            ],
+          ),
+        );
+      },
     );
   }
 }

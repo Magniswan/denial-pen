@@ -48,6 +48,7 @@ const APPLICATION_ENVIRONMENT_REMOVALS: &[&str] = &[
     "DENIAL_CPU_PLACEMENT",
     "DENIAL_BIG_CPUS",
     "DENIAL_LITTLE_CPUS",
+    "DENIAL_PEN_POWER_FD",
     denial_core::cpu_affinity::APPLICATION_CPUS_ENV,
     "AQ_DRM_DEVICES",
     "__EGL_VENDOR_LIBRARY_FILENAMES",
@@ -901,7 +902,9 @@ fn application_command(
     }
     // Settings runs `deniald --lock-pin` and `--fingerprint-settings`; they
     // must speak this compositor's protocol, not whatever is first on PATH.
-    if let Ok(compositor) = std::env::current_exe() {
+    if let Some(compositor) = std::env::var_os("DENIAL_COMPOSITOR_BINARY") {
+        command.env("DENIAL_COMPOSITOR_BINARY", compositor);
+    } else if let Ok(compositor) = std::env::current_exe() {
         command.env("DENIAL_COMPOSITOR_BINARY", compositor);
     }
     crate::xcursor_sentinel::apply_to_command(&mut command);

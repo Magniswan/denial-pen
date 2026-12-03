@@ -630,6 +630,9 @@ class _ControlCenterPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final padding = MediaQuery.paddingOf(context);
+    final view = MediaQuery.sizeOf(context);
+    final scale = ShadeReferenceGeometry.scaleOf(context);
+    final compact = view.width > view.height && view.height * scale < 360;
     return ShadeDismissGesture(
       progress: progress,
       child: Padding(
@@ -638,9 +641,7 @@ class _ControlCenterPage extends StatelessWidget {
           children: [
             // The status bar draws the grown clock and date in this block.
             SizedBox(
-              height:
-                  ShadeHeaderClock.blockHeight *
-                  ShadeReferenceGeometry.inverseScaleOf(context),
+              height: (compact ? 54 : ShadeHeaderClock.blockHeight) / scale,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 28),
                 child: Align(
@@ -656,7 +657,7 @@ class _ControlCenterPage extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            SizedBox(height: compact ? 6 : 16),
             Expanded(
               child: SingleChildScrollView(
                 primary: false,
@@ -839,10 +840,13 @@ class _QuickSettingsTilesSection extends ConsumerWidget {
             },
           );
     final view = MediaQuery.sizeOf(context);
+    final scale = ShadeReferenceGeometry.scaleOf(context);
+    final tallLandscape =
+        view.width > view.height && view.height * scale >= 360;
     return QuickSettingsTiles(
       expansionProgress: progress,
       // The wider landscape columns get tiles taller in proportion.
-      heightFactor: view.width > view.height ? _landscapeShadeGrowth : 1,
+      heightFactor: tallLandscape ? _landscapeShadeGrowth : 1,
       footerTiles: footerTiles,
       spareTile: triggerTile,
       mobileDataTile: const MobileDataTile(),

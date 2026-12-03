@@ -3,6 +3,52 @@
 use super::kms_render::output_plane_state;
 use super::*;
 
+#[cfg(feature = "flutter")]
+pub(super) fn install_pen_power_key(
+    handle: &smithay::reexports::calloop::LoopHandle<'_, RuntimeState>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
+    use smithay::reexports::rustix::io::{Errno, read};
+    use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+
+    let Some(number) = std::env::var_os("DENIAL_PEN_POWER_FD") else {
+        return Ok(());
+    };
+    let fd: i32 = number.to_string_lossy().parse()?;
+    // The Falcon supervisor supplies a private, non-blocking pipe.
+    if fd < 3 || unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        return Err("invalid inherited pen power pipe".into());
+    }
+    let pipe = unsafe { OwnedFd::from_raw_fd(fd) };
+    handle.insert_source(
+        Generic::new(pipe, Interest::READ, Mode::Level),
+        |_, pipe, events| {
+            let mut buffer = [0u8; 32];
+            loop {
+                match read(pipe.as_fd(), &mut buffer) {
+                    Ok(0) => return Ok(PostAction::Remove),
+                    Ok(count) => {
+                        for &value in &buffer[..count] {
+                            if value <= 1 {
+                                events.power_button.note_key(
+                                    "pen-power",
+                                    value == 1,
+                                    false,
+                                    Instant::now(),
+                                );
+                            }
+                        }
+                    }
+                    Err(Errno::INTR) => continue,
+                    Err(Errno::AGAIN) => return Ok(PostAction::Continue),
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        },
+    )?;
+    Ok(())
+}
+
 pub(super) fn collect_output_power_requests(events: &mut RuntimeState) {
     let requests = events
         .wayland
@@ -199,7 +245,9 @@ pub(super) fn synchronize_power_button(scanouts: &[Scanout], events: &mut Runtim
     let lit = power_button_screen_lit(phone, scanouts, events);
     // Holding the button opens the mobile shell's power menu; on the desktop
     // it does what the user chose, nothing unless asked.
-    let long_press = if mobile {
+    let long_press = if std::env::var_os("DENIAL_PEN_POWER_FD").is_some() {
+        idle_policy::PowerButtonLongPress::Nothing
+    } else if mobile {
         idle_policy::PowerButtonLongPress::PowerMenu
     } else {
         events.idle_policy.power_button_long_press()
@@ -368,10 +416,11 @@ pub(super) fn synchronize_idle_dpms_configuration(
     };
     // A phone's power button turns the screen off and on; it is pressed far
     // too often to suspend or power off.
-    if events
-        .wayland
-        .as_ref()
-        .is_some_and(|frontend| frontend.mobile_shell())
+    if std::env::var_os("DENIAL_PEN_POWER_FD").is_some()
+        || events
+            .wayland
+            .as_ref()
+            .is_some_and(|frontend| frontend.mobile_shell())
     {
         configuration.power_button_action = idle_policy::PowerButtonAction::Dpms;
     }

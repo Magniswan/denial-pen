@@ -780,7 +780,8 @@ impl SettingsManager {
                         typed: parsed.typed,
                         persisted_bytes: existing,
                     };
-                    if parsed.migrated
+                    let seeded_dashboard = seed_compact_dashboard(&mut manager.document);
+                    if (parsed.migrated || seeded_dashboard)
                         && let Err(error) = manager.persist_current()
                     {
                         warn!(%error, path = %manager.path.display(), "could not persist migrated Denial settings");
@@ -793,8 +794,9 @@ impl SettingsManager {
             }
         }
 
-        let (document, revision, typed) =
+        let (mut document, revision, typed) =
             default_document(denial_core::environment::mobile_shell_profile());
+        seed_compact_dashboard(&mut document);
         let mut manager = Self {
             application_theming: None,
             rotation_lock_supported: false,
@@ -1648,6 +1650,31 @@ fn parse_document(bytes: &[u8]) -> Result<ParsedSettingsDocument, SettingsError>
         application_environment,
         migrated,
     })
+}
+
+fn seed_compact_dashboard(document: &mut Map<String, Value>) -> bool {
+    if std::env::var_os("DENIAL_TOP_DASHBOARD").is_none() {
+        return false;
+    }
+    let Some(overlays) = document
+        .entry("overlays")
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+    else {
+        return false;
+    };
+    let Some(dashboard) = overlays
+        .entry("dashboard")
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+    else {
+        return false;
+    };
+    if dashboard.contains_key("anchor") {
+        return false;
+    }
+    dashboard.insert("anchor".to_owned(), Value::from("topCenter"));
+    true
 }
 
 fn default_document(mobile: bool) -> (Map<String, Value>, u64, TypedSettings) {
