@@ -369,15 +369,12 @@ pub(super) fn output_control_state(
                     default_scale_120(&connector.info, (mode.width, mode.height))
                 })
             });
-        let (logical_width, logical_height) = match spec {
-            Some(output) => {
-                let rect = output.logical_rect();
-                (rect.width.ceil() as u32, rect.height.ceil() as u32)
-            }
-            None => fallback_mode.map_or((0, 0), |mode| {
-                logical_size_for_control(mode, scale_120, transform)
-            }),
-        };
+        let logical_mode = spec
+            .map(|output| output.mode)
+            .or_else(|| fallback_mode.map(|mode| PixelSize::new(mode.width, mode.height)));
+        let (logical_width, logical_height) = logical_mode.map_or((0, 0), |mode| {
+            logical_size_for_control(mode, scale_120, transform)
+        });
         // Output control speaks in persistent layout coordinates. The live
         // topology is rebased independently, so publishing `spec.position`
         // first would turn that transient origin shift into configuration the
@@ -539,7 +536,7 @@ fn density_scale_120(diagonal_pixels: f64, diagonal_mm: f64) -> u32 {
 
 #[cfg(feature = "flutter")]
 fn logical_size_for_control(
-    mode: output_control::OutputControlMode,
+    mode: PixelSize,
     scale_120: u32,
     transform: OutputTransform,
 ) -> (u32, u32) {
