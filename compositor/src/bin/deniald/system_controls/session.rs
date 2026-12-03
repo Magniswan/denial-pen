@@ -36,6 +36,10 @@ pub(super) fn run_session_worker(commands: Receiver<SessionCommand>) {
 }
 
 pub(super) fn run_sleep_monitor(shared: Arc<SleepMonitorShared>) {
+    if std::env::var_os("DENIAL_PEN_SYSTEM_HELPER").is_some() {
+        info!("pen firmware suspend monitoring is unavailable; using display power only");
+        return;
+    }
     future::block_on(async {
         while !shared.stopping() {
             if let Err(error) = monitor_sleep_transitions(&shared).await

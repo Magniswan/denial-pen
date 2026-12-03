@@ -246,7 +246,7 @@ pub(super) fn synchronize_power_button(scanouts: &[Scanout], events: &mut Runtim
     // Holding the button opens the mobile shell's power menu; on the desktop
     // it does what the user chose, nothing unless asked.
     let long_press = if std::env::var_os("DENIAL_PEN_POWER_FD").is_some() {
-        idle_policy::PowerButtonLongPress::Nothing
+        idle_policy::PowerButtonLongPress::PowerMenu
     } else if mobile {
         idle_policy::PowerButtonLongPress::PowerMenu
     } else {

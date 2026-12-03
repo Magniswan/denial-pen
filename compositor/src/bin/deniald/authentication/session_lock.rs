@@ -22,6 +22,12 @@ async fn stopped(shared: &SharedAuthentication) {
 }
 
 pub(super) fn run_worker(shared: &Arc<SharedAuthentication>) {
+    // The pen supervisor owns the physical keys; its Buildroot session has no
+    // logind. Native authentication and the compositor lock gate stay active.
+    if std::env::var_os("DENIAL_PEN_SYSTEM_HELPER").is_some() {
+        info!("pen session uses compositor-owned locking without logind");
+        return;
+    }
     future::block_on(async {
         while !stopping(shared) {
             let result = async {
