@@ -1201,6 +1201,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 EngineEvent::PlatformTask(task) => tasks.push(task),
                 EngineEvent::Vsync(baton) => batons.push(baton),
                 EngineEvent::PlatformMessage(mut message) => host.respond(&mut message, &[])?,
+                EngineEvent::KeyEventReply { .. } => {}
             }
         }
         let now = engine.current_time_nanos();
