@@ -878,6 +878,9 @@ pub(super) fn configure_output(output: &Output, spec: &OutputSpec) -> Result<(),
         Some((spec.position.x, spec.position.y).into()),
     );
     output.set_preferred(mode);
+    info!(output = %spec.name, width = mode.size.w, height = mode.size.h,
+        logical_width = spec.logical_rect().width, logical_height = spec.logical_rect().height,
+        "advertised visible output geometry to Wayland clients");
     Ok(())
 }
 

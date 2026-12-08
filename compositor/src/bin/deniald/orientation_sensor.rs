@@ -24,6 +24,9 @@ const SENSOR_INTERFACE: &str = "org.steinerd.Sensors1";
 const SENSOR: &str = "orientation";
 const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 
+#[path = "orientation_sensor_pen.rs"]
+mod pen;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Orientation {
     Undefined,
@@ -137,6 +140,10 @@ impl Demand {
 }
 
 fn monitor(events: Sender<Orientation>, demand: &Demand) {
+    if let Some(path) = std::env::var_os("DENIAL_SENSOR_AXIS_DATA") {
+        pen::monitor(&events, demand, std::path::Path::new(&path));
+        return;
+    }
     let mut published = None;
     loop {
         match monitor_bus(&events, &mut published, demand) {

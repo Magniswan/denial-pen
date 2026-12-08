@@ -10,6 +10,8 @@ mod gatekeeper;
 mod lock_capability;
 #[path = "authentication/pin.rs"]
 pub(super) mod pin;
+#[path = "authentication/pen_password.rs"]
+pub(super) mod pen_password;
 #[path = "authentication/session_lock.rs"]
 mod session_lock;
 
@@ -724,6 +726,10 @@ fn default_backend() -> Box<dyn AuthenticationBackend> {
             reason: "The device is being set up.".into(),
         });
     }
+    if pen_password::enabled() {
+        info!("using Denial pen session password");
+        return Box::new(pen_password::PenPassword);
+    }
     match PamBackend::load() {
         Ok(backend) => {
             info!("Denial native authentication connected through PAM");
@@ -964,9 +970,12 @@ pub(super) struct AuthenticationController {
 
 impl AuthenticationController {
     pub(super) fn new(start_locked: bool) -> io::Result<Self> {
+        let pin_store = pin::PinStore::for_current_user();
+        let start_locked = start_locked || (pen_password::enabled()
+            && !(pen_password::absent() && pin_store.as_ref().is_some_and(|s| matches!(s.load(), Ok(None)))));
         let controller = Self::with_backend(
             default_backend(),
-            pin::PinStore::for_current_user(),
+            pin_store,
             start_locked,
         )?;
         match crate::haptics::HapticsClient::new() {
@@ -1568,6 +1577,9 @@ fn run_authentication_worker(
 /// No password, fingerprint or PIN record: the lock screen opens with a
 /// swipe. An unreadable PIN record is not an absent one.
 fn credential_free(shared: &SharedAuthentication, store: Option<&pin::PinStore>) -> bool {
+    if pen_password::enabled() {
+        return pen_password::absent() && store.is_some_and(|s| matches!(s.load(), Ok(None)));
+    }
     lock_unpoisoned(&shared.state).account_credential == lock_capability::Capability::Unavailable
         && store.is_none_or(|store| matches!(store.load(), Ok(None)))
 }

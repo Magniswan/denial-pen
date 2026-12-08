@@ -293,7 +293,7 @@ pub(super) fn synchronize_power_button(scanouts: &[Scanout], events: &mut Runtim
         }
         return;
     }
-    toggle_screen(scanouts, events);
+    toggle_screen(scanouts, events, std::env::var_os("DENIAL_PEN_POWER_FD").is_some());
     info!("power button requested compositor-owned display power toggle");
 }
 
@@ -319,7 +319,7 @@ fn power_button_screen_lit(
 }
 
 /// Turns the screen off or on as the power button does.
-fn toggle_screen(scanouts: &[Scanout], events: &mut RuntimeState) {
+fn toggle_screen(scanouts: &[Scanout], events: &mut RuntimeState, lock_on_button_off: bool) {
     events.fingerprint.independent_wake();
     // Queued requests are the effective state until the atomic KMS gate runs.
     let outputs = scanouts
@@ -338,7 +338,7 @@ fn toggle_screen(scanouts: &[Scanout], events: &mut RuntimeState) {
         })
         .collect::<Vec<_>>();
     let actions = events.idle_policy.toggle_now(outputs, Instant::now());
-    if actions.lock {
+    if actions.lock || (lock_on_button_off && actions.power_requests.iter().any(|r| !r.powered)) {
         if let Some(authentication) = events.authentication.as_ref() {
             // Close the security gate before queuing DPMS off. Waking only
             // restores display power; authentication remains locked.
@@ -462,7 +462,7 @@ pub(super) fn synchronize_requested_display_power(
             synchronize_phone_with_desk(events, Instant::now());
             let phone = events.idle_policy.phone_output();
             if power_button_screen_lit(phone, scanouts, events) {
-                toggle_screen(scanouts, events);
+                toggle_screen(scanouts, events, false);
                 info!("shell turned the screen off as the power button does");
             }
         }

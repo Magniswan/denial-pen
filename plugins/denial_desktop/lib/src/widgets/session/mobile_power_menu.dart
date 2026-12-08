@@ -112,11 +112,12 @@ class _MobilePowerMenu extends ConsumerWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 18,
+                        runSpacing: 12,
                         children: [
-                          for (final (index, action) in actions.indexed) ...[
-                            if (index > 0) const SizedBox(width: 22),
+                          for (final action in actions)
                             _MobilePowerButton(
                               action: action,
                               enabled:
@@ -126,7 +127,6 @@ class _MobilePowerMenu extends ConsumerWidget {
                               busy: state.busyAction == action,
                               onPressed: () => _press(ref, action),
                             ),
-                          ],
                         ],
                       ),
                       AnimatedSize(

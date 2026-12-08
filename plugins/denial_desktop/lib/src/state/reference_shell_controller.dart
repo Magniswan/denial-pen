@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' as io;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -12,6 +13,7 @@ import 'package:denial_flutter_sdk/platform.dart';
 import 'package:denial_flutter_sdk/state.dart';
 
 import 'app_deck.dart';
+import 'floating_keyboard_layout.dart';
 import 'reference_shell_state.dart';
 import 'input_deck.dart';
 import 'left_app.dart';
@@ -153,7 +155,8 @@ class ReferenceShellController extends Notifier<ReferenceShellState>
     _resetBuildFields();
     _automaticSoftwareKeyboard =
         ref.watch(referenceShellProfileProvider) ==
-        ReferenceShellProfile.mobile;
+            ReferenceShellProfile.mobile ||
+        io.Platform.environment['DENIAL_ON_DEMAND_KEYBOARD'] == '1';
     _buildGeneration = beginBuildGeneration();
     final generation = _buildGeneration;
     ref.listen<bool>(
@@ -1455,6 +1458,33 @@ class ReferenceShellController extends Notifier<ReferenceShellState>
       edgePanelDrag: Offset.zero,
       edgePanelDragActive: false,
     );
+  }
+
+  void dismissEdgePanel() {
+    final input = _lastTextInput;
+    if (input?.active == true)
+      _bridge.dismissKeyboardPanel(input!.activationSerial);
+    closeEdgePanel();
+  }
+
+  void moveFloatingKeyboard(Offset delta, Size viewSize) {
+    final current = state.floatingKeyboard;
+    // The toolbar reports its movement in the keyboard's unscaled coordinates.
+    final layout = ReferenceShellMetrics.floatingKeyboardLayout(
+      viewSize,
+      (
+        offsetX: current.offsetX + delta.dx * current.scale,
+        offsetY: current.offsetY + delta.dy * current.scale,
+        scale: current.scale,
+      ),
+    );
+    setFloatingKeyboardPlacement(layout.placement);
+  }
+
+  void setFloatingKeyboardPlacement(FloatingKeyboardPlacement placement) {
+    if (placement != state.floatingKeyboard) {
+      state = state.copyWith(floatingKeyboard: placement);
+    }
   }
 
   void updateEdgePanelViewportScroll(double delta, double maxScroll) {

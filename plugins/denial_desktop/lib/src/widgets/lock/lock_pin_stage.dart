@@ -591,92 +591,118 @@ class _PinStageFrame extends StatelessWidget {
                   minimum: const EdgeInsets.fromLTRB(24, 16, 24, 20),
                   child: LayoutBuilder(
                     builder: (context, constraints) {
+                      final sideBySide =
+                          constraints.maxHeight < 350 &&
+                          constraints.maxWidth >= 360;
                       final keySize = math
                           .min(
-                            constraints.maxWidth * 0.25,
-                            constraints.maxHeight * 0.11,
+                            constraints.maxWidth * (sideBySide ? 0.13 : 0.25),
+                            constraints.maxHeight * (sideBySide ? 0.21 : 0.11),
                           )
-                          .clamp(64.0, 92.0)
+                          .clamp(0.0, 92.0)
                           .toDouble();
                       final compact = constraints.maxHeight < 600;
+                      final heading = FadeSnapshot(
+                        opacity: reveal,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              icon,
+                              size: 20,
+                              color: ShellMediaColors.lightForegroundSecondary,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              title,
+                              textAlign: TextAlign.center,
+                              style: ShellText.base.copyWith(
+                                color: ShellMediaColors.lightForeground,
+                                fontSize: 21,
+                                height: 1.15,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            CompositedTranslation(
+                              translation: shakeOffset,
+                              devicePixelRatio: MediaQuery.devicePixelRatioOf(
+                                context,
+                              ),
+                              child: _PinDots(
+                                length: length,
+                                filled: filled,
+                                error: error,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            SizedBox(
+                              height: 18,
+                              child: message == null
+                                  ? null
+                                  : Semantics(
+                                      liveRegion: true,
+                                      child: Text(
+                                        message,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: ShellText.base.copyWith(
+                                          color: messageColor,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      );
+                      final keypad = _PinPad(
+                        keySize: keySize,
+                        reveal: reveal,
+                        rise: rise,
+                        scrim: docked ? const Color(0x00000000) : scrim,
+                        enabled: enabled,
+                        onDigit: onDigit,
+                        leading:
+                            leading?.call(keySize) ??
+                            SizedBox.square(dimension: keySize),
+                        trailing: trailing(keySize),
+                      );
+                      if (sideBySide) {
+                        return Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            Flexible(
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    heading,
+                                    if (link case final link?)
+                                      FadeSnapshot(
+                                        opacity: reveal,
+                                        child: link,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            keypad,
+                          ],
+                        );
+                      }
                       return Column(
                         children: [
-                          // Docked, the title and dots sit just above the
-                          // keys.
                           Spacer(flex: compact || docked ? 1 : 3),
-                          FadeSnapshot(
-                            opacity: reveal,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  icon,
-                                  size: 20,
-                                  color:
-                                      ShellMediaColors.lightForegroundSecondary,
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  title,
-                                  textAlign: TextAlign.center,
-                                  style: ShellText.base.copyWith(
-                                    color: ShellMediaColors.lightForeground,
-                                    fontSize: 21,
-                                    height: 1.15,
-                                    fontWeight: FontWeight.w500,
-                                    letterSpacing: -0.2,
-                                  ),
-                                ),
-                                const SizedBox(height: 22),
-                                CompositedTranslation(
-                                  translation: shakeOffset,
-                                  devicePixelRatio:
-                                      MediaQuery.devicePixelRatioOf(context),
-                                  child: _PinDots(
-                                    length: length,
-                                    filled: filled,
-                                    error: error,
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-                                SizedBox(
-                                  height: 18,
-                                  child: message == null
-                                      ? null
-                                      : Semantics(
-                                          liveRegion: true,
-                                          child: Text(
-                                            message,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            textAlign: TextAlign.center,
-                                            style: ShellText.base.copyWith(
-                                              color: messageColor,
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ),
-                                ),
-                              ],
-                            ),
-                          ),
+                          heading,
                           if (docked)
                             const SizedBox(height: 32)
                           else
                             Spacer(flex: compact ? 1 : 2),
-                          _PinPad(
-                            keySize: keySize,
-                            reveal: reveal,
-                            rise: rise,
-                            scrim: docked ? const Color(0x00000000) : scrim,
-                            enabled: enabled,
-                            onDigit: onDigit,
-                            leading:
-                                leading?.call(keySize) ??
-                                SizedBox.square(dimension: keySize),
-                            trailing: trailing(keySize),
-                          ),
+                          keypad,
                           SizedBox(height: compact ? 10 : 22),
                           if (link case final link?)
                             FadeSnapshot(opacity: reveal, child: link),

@@ -11,6 +11,7 @@ import 'package:denial_flutter_sdk/models.dart';
 import '../features/default_shell/panel_composition.dart';
 import '../state/desktop_window_switcher.dart';
 import '../state/desktop_visibility.dart';
+import '../state/floating_keyboard_layout.dart';
 import '../state/input_deck.dart';
 import '../state/reference_shell_metrics.dart';
 
@@ -60,6 +61,7 @@ class _DesktopInputLayoutPublisherState
           state.edgePanelVisible,
           state.edgePanelDragProgress,
           state.oskShortcuts,
+          state.floatingKeyboard,
           state.launchTransitionActive,
         ),
       ),
@@ -170,6 +172,7 @@ class _DesktopInputLayoutPublisherState
           visible: !deckActive && shell.edgePanelVisible,
           progress: deckActive ? 0 : shell.edgePanelDragProgress,
           shortcuts: shell.oskShortcuts,
+          floating: shell.floatingKeyboard,
         ),
         panelSwipes: panelSwipes,
       );
@@ -202,6 +205,7 @@ class _DesktopInputLayoutPublisherState
             progress: source.softwareKeyboard.progress,
             scrollStripVisible: source.softwareKeyboard.visible,
             shortcuts: source.softwareKeyboard.shortcuts,
+            floating: source.softwareKeyboard.floating,
           )
         : const <Rect>[];
 
@@ -753,7 +757,13 @@ class _DesktopInputLayoutSource {
   final DisplayLayout? displayLayout;
   final Rect? phoneRect;
   final DesktopWindowLayout windowLayout;
-  final ({bool enabled, bool visible, double progress, bool shortcuts})
+  final ({
+    bool enabled,
+    bool visible,
+    double progress,
+    bool shortcuts,
+    FloatingKeyboardPlacement floating,
+  })
   softwareKeyboard;
   final ({DesktopPanelSwipe? launcher, DesktopPanelSwipe? dashboard})
   panelSwipes;

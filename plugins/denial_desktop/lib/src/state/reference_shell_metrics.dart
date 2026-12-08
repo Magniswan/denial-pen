@@ -1,7 +1,54 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/widgets.dart';
+import 'package:denial_flutter_sdk/models.dart' show DenialWindow;
+
+import 'floating_keyboard_layout.dart';
+
+extension FloatingKeyboardBounds on FloatingKeyboardLayout {
+  Rect get inputRect => width > 0 && height > 0
+      ? Rect.fromLTWH(
+          left, top, width, height,
+        ).inflate(FloatingKeyboardLayout.resizeOutset)
+      : Rect.zero;
+}
 
 class ReferenceShellMetrics {
   const ReferenceShellMetrics._();
+
+  static final resizeOnScreenKeyboard =
+      Platform.environment['DENIAL_RESIZE_ON_SCREEN_KEYBOARD'] == '1';
+
+  static bool keyboardResizesWindow(DenialWindow window, Size viewSize) =>
+      resizeOnScreenKeyboard &&
+      !oskShortcutsAtSides(viewSize) &&
+      !window.isLocalFlutter &&
+      !window.keyboardInset &&
+      (window.transientParentObjectId == null || window.fullscreen);
+
+  static double mobileKeyboardClearance(
+    DenialWindow window,
+    Size viewSize, {
+    required bool visible,
+    required bool shortcuts,
+  }) => visible && keyboardResizesWindow(window, viewSize)
+      ? edgePanelHeight(viewSize, shortcuts: shortcuts).roundToDouble()
+      : 0;
+
+  /// The same logical frame is used to paint a phone dialog and route taps.
+  static Rect mobileWindowFrame(DenialWindow window, Size stage) {
+    final bounds = Offset.zero & stage;
+    if (window.transientParentObjectId == null || window.fullscreen) {
+      return bounds;
+    }
+    final size =
+        window.geometry?.size ?? window.presentationCoordinateRect.size;
+    if (size.isEmpty || stage.isEmpty) return bounds;
+    return Alignment.center.inscribe(
+      applyBoxFit(BoxFit.scaleDown, size, stage).destination,
+      bounds,
+    );
+  }
 
   static const double gestureHitWidth = 200.0;
   static const double gestureHitHeight = 60.0;
@@ -78,8 +125,10 @@ class ReferenceShellMetrics {
     // The keys take 30% of the view, 40% of a landscape one; the shortcut
     // row and the suggestion strip add to that.
     final landscape = oskShortcutsAtSides(viewSize);
-    final share = landscape ? 0.40 : 0.30;
-    final keys = (viewSize.height * share).clamp(0.0, edgePanelKeysMaxHeight);
+    if (landscape) return floatingKeyboardLayout(viewSize).height;
+    final keys = viewSize.width < 360
+        ? (viewSize.width * 0.86).clamp(212.0, 280.0)
+        : (viewSize.height * 0.30).clamp(0.0, edgePanelKeysMaxHeight);
     final row = shortcuts && !landscape ? oskShortcutRowExtent : 0.0;
     return (keys + row + oskSuggestionStripHeight)
         .clamp(0.0, viewSize.height)
@@ -90,7 +139,14 @@ class ReferenceShellMetrics {
     Size viewSize,
     double progress, {
     required bool shortcuts,
+    FloatingKeyboardPlacement floating = FloatingKeyboardLayout.defaultPlacement,
   }) {
+    if (oskShortcutsAtSides(viewSize)) {
+      final rect = floatingKeyboardLayout(viewSize, floating).inputRect;
+      final travel =
+          (viewSize.height - rect.top) * (1 - progress.clamp(0.0, 1.0));
+      return rect.translate(0, travel).intersect(Offset.zero & viewSize);
+    }
     final height =
         edgePanelHeight(viewSize, shortcuts: shortcuts) *
         progress.clamp(0.0, 1.0);
@@ -116,18 +172,31 @@ class ReferenceShellMetrics {
     required double progress,
     required bool scrollStripVisible,
     required bool shortcuts,
+    FloatingKeyboardPlacement floating = FloatingKeyboardLayout.defaultPlacement,
   }) {
-    final panel = edgePanelRect(viewSize, progress, shortcuts: shortcuts);
+    final panel = edgePanelRect(
+      viewSize,
+      progress,
+      shortcuts: shortcuts,
+      floating: floating,
+    );
     return <Rect>[
-      // The opening swipe belongs to the keyboard too: keep the current
-      // editor focused before any part of the keyboard is on screen.
-      if (!scrollStripVisible)
-        edgePanelGestureRect(viewSize).intersect(Offset.zero & viewSize),
       if (panel.height > 0.0) panel,
-      if (scrollStripVisible)
+      if (scrollStripVisible && !oskShortcutsAtSides(viewSize))
         edgePanelScrollStripRect(viewSize, shortcuts: shortcuts),
     ];
   }
+
+  static FloatingKeyboardLayout floatingKeyboardLayout(
+    Size viewSize, [
+    FloatingKeyboardPlacement placement = FloatingKeyboardLayout.defaultPlacement,
+  ]) => FloatingKeyboardLayout(
+    viewWidth: viewSize.width,
+    viewHeight: viewSize.height,
+    offsetX: placement.offsetX,
+    offsetY: placement.offsetY,
+    scale: placement.scale,
+  );
 
   /// Width of the strip inside each side edge where the Back swipe starts.
   static const double backGestureEdgeWidth = 32.0;
@@ -167,11 +236,9 @@ class ReferenceShellMetrics {
     double keyboardProgress, {
     required bool shortcuts,
   }) {
-    final bottom = edgePanelRect(
-      viewSize,
-      keyboardProgress,
-      shortcuts: shortcuts,
-    ).top;
+    final bottom = oskShortcutsAtSides(viewSize)
+        ? viewSize.height
+        : edgePanelRect(viewSize, keyboardProgress, shortcuts: shortcuts).top;
     final top = statusBarHeight.clamp(0.0, bottom).toDouble();
     return Rect.fromLTWH(
       (viewSize.width - surface.width) / 2.0,

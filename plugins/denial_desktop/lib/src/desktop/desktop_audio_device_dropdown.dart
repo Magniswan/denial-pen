@@ -388,8 +388,12 @@ class DashboardAudioExpansionButtonSurface extends StatelessWidget {
           ? Duration.zero
           : Motion.pill,
       curve: Motion.standard,
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      constraints: BoxConstraints(
+        minHeight: MediaQuery.textScalerOf(context).scale(1) > 1
+            ? MediaQuery.textScalerOf(context).scale(44)
+            : 40,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: hovered || focused || expanded
             ? context.shellColors.surfaceContainerHighest

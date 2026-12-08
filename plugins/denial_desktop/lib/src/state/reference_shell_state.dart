@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:denial_flutter_sdk/models.dart';
 import 'package:denial_flutter_sdk/state.dart' show ShellState;
 
+import 'floating_keyboard_layout.dart';
 import 'reference_shell_metrics.dart';
 
 /// Which way the bottom gesture drags the shell's visuals, if at all.
@@ -47,6 +48,7 @@ class ReferenceShellState {
     required this.edgePanelDrag,
     required this.edgePanelDragActive,
     required this.edgePanelViewportScroll,
+    required this.floatingKeyboard,
     required this.oskShortcuts,
     required this.lockLayerVisible,
     required this.foregroundObjectId,
@@ -69,6 +71,7 @@ class ReferenceShellState {
       edgePanelDrag: Offset.zero,
       edgePanelDragActive: false,
       edgePanelViewportScroll: 0.0,
+      floatingKeyboard: FloatingKeyboardLayout.defaultPlacement,
       oskShortcuts: false,
       lockLayerVisible: platform.locked,
       foregroundObjectId: platform.foregroundObjectId,
@@ -134,6 +137,7 @@ class ReferenceShellState {
   final Offset edgePanelDrag;
   final bool edgePanelDragActive;
   final double edgePanelViewportScroll;
+  final FloatingKeyboardPlacement floatingKeyboard;
 
   /// A portrait keyboard shows its shortcut keys in a row above the others;
   /// a landscape one always has them at its sides.
@@ -177,6 +181,7 @@ class ReferenceShellState {
     Offset? edgePanelDrag,
     bool? edgePanelDragActive,
     double? edgePanelViewportScroll,
+    FloatingKeyboardPlacement? floatingKeyboard,
     bool? oskShortcuts,
     bool? lockLayerVisible,
     int? foregroundObjectId,
@@ -202,6 +207,7 @@ class ReferenceShellState {
       edgePanelDragActive: edgePanelDragActive ?? this.edgePanelDragActive,
       edgePanelViewportScroll:
           edgePanelViewportScroll ?? this.edgePanelViewportScroll,
+      floatingKeyboard: floatingKeyboard ?? this.floatingKeyboard,
       oskShortcuts: oskShortcuts ?? this.oskShortcuts,
       lockLayerVisible: lockLayerVisible ?? this.lockLayerVisible,
       foregroundObjectId: clearForegroundObjectId
@@ -269,7 +275,13 @@ class ReferenceShellState {
 
   /// The app on screen asked for full screen: the status bar steps aside,
   /// and its strip only pulls the shade down from the top edge.
-  bool get statusBarHidden => inputWindow?.fullscreen ?? false;
+  bool get statusBarHidden {
+    final window = inputWindow;
+    if (window == null) return false;
+    return window.fullscreen ||
+        (window.transientParentObjectId != null &&
+            windowsBehindPrimary.any((parent) => parent.fullscreen));
+  }
 
   /// What the system Back action acts on, in Android's order: the keyboard
   /// first, then the shade, then recents, then the foreground app.

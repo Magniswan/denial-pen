@@ -322,6 +322,16 @@ class _MobileFace {
     required bool padReserved,
   }) {
     if (!isTablet(size)) {
+      if (_shortLandscape(size)) {
+        final column = size.width * 0.48;
+        return _MobileFace._(
+          area: Rect.fromLTWH(0, 0, column, size.height),
+          pad: null,
+          clock: Rect.fromLTWH(0, size.height * 0.51, column, size.height * 0.29),
+          scale: settings.clockScale.clamp(0.6, 1.0).toDouble(),
+          tablet: false,
+        );
+      }
       final top = math.max(48.0, size.height * 0.25 - 96.0);
       final height = math.min(250.0, size.height * 0.34);
       return _MobileFace._(
@@ -402,6 +412,9 @@ class _MobileFace {
   static bool isTablet(Size size) =>
       size.width > size.height && size.shortestSide >= 600.0;
 
+  static bool _shortLandscape(Size size) =>
+      size.height < 360 && size.width >= size.height * 1.8;
+
   /// The tablet clock block's width before scaling: wide enough for the
   /// time and date at any size.
   static const double _tabletClockWidth = 480.0;
@@ -439,6 +452,13 @@ class _MobileFace {
     required double gap,
     required EdgeInsets padding,
   }) {
+    if (_shortLandscape(size)) {
+      return (
+        Rect.fromLTRB(area.right, math.max(48.0, padding.top + 36),
+            size.width - padding.right, size.height - math.max(16.0, padding.bottom)),
+        false,
+      );
+    }
     final sideMargin = tablet ? area.width * _tabletSideMargin : 0.0;
     var top = clockBottom + gap;
     var bottom = size.height * (tablet ? 0.92 : 0.7);

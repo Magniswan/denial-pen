@@ -1,4 +1,6 @@
 use super::*;
+#[path = "pen_volume.rs"]
+mod pen_volume;
 
 #[repr(C)]
 struct PaThreadedMainloop {
@@ -1025,6 +1027,9 @@ fn wait_for_success(
 
 fn read_pulse_state(api: &PulseApi, connection: &PulseConnection) -> Option<(f64, bool)> {
     let sink = query_default_sink(api, connection)?;
+    if pen_volume::enabled(&sink) {
+        return pen_volume::read().map(|level| (level, level <= 0.0));
+    }
     let state = query_sink(api, connection, &sink)?;
     // SAFETY: state.volume is a complete pa_cvolume copied from libpulse.
     let current = unsafe { (api.cvolume_avg)(&state.volume) } as f64 / 65_536.0;
@@ -1033,6 +1038,7 @@ fn read_pulse_state(api: &PulseApi, connection: &PulseConnection) -> Option<(f64
 
 fn set_pulse_level(api: &PulseApi, connection: &PulseConnection, target: f64) -> Option<f64> {
     let sink = query_default_sink(api, connection)?;
+    if pen_volume::enabled(&sink) { return pen_volume::set(target); }
     let state = query_sink(api, connection, &sink)?;
     let target = target.clamp(0.0, MAX_AUDIO_LEVEL);
     let pulse_level = (target * 65_536.0).round() as u32;
@@ -1103,6 +1109,7 @@ fn set_pulse_level(api: &PulseApi, connection: &PulseConnection, target: f64) ->
 
 fn adjust_pulse_level(api: &PulseApi, connection: &PulseConnection, delta: f64) -> Option<f64> {
     let sink = query_default_sink(api, connection)?;
+    if pen_volume::enabled(&sink) { return pen_volume::set(pen_volume::read()? + delta); }
     let state = query_sink(api, connection, &sink)?;
     // SAFETY: state.volume is a valid pa_cvolume copied from libpulse.
     let current = unsafe { (api.cvolume_avg)(&state.volume) } as f64 / 65_536.0;
@@ -1112,6 +1119,7 @@ fn adjust_pulse_level(api: &PulseApi, connection: &PulseConnection, delta: f64) 
 
 fn toggle_pulse_mute(api: &PulseApi, connection: &PulseConnection) -> Option<f64> {
     let sink = query_default_sink(api, connection)?;
+    if pen_volume::enabled(&sink) { return pen_volume::toggle(); }
     let state = query_sink(api, connection, &sink)?;
     // SAFETY: the context operation is serialized by the threaded-mainloop lock.
     unsafe { (api.mainloop_lock)(connection.mainloop) };

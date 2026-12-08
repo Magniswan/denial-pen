@@ -358,7 +358,9 @@ class _MobileLockAuthenticationPanel extends StatelessWidget {
     return Positioned.fill(
       child: MobileKeyboardViewport(
         child: SafeArea(
-          minimum: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+          minimum: _MobileFace._shortLandscape(size)
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
+              : const EdgeInsets.fromLTRB(18, 12, 18, 22),
           child: Align(
             alignment: Alignment.bottomCenter,
             child: ConstrainedBox(
@@ -374,7 +376,9 @@ class _MobileLockAuthenticationPanel extends StatelessWidget {
                   border: Border.all(color: context.shellColors.hairline),
                 ),
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                  padding: _MobileFace._shortLandscape(size)
+                      ? const EdgeInsets.symmetric(horizontal: 14, vertical: 6)
+                      : const EdgeInsets.fromLTRB(20, 18, 20, 20),
                   child: FocusTraversalGroup(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,

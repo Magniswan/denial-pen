@@ -40,10 +40,9 @@ pub(super) struct WindowRecord {
     /// The root surface has shown a buffer since it last mapped. Until then a
     /// size hint that arrives with the first buffer still decides tiling.
     pub(super) shown: bool,
-    /// The client asked for full screen while on the phone: it gets the whole
-    /// output and the shell hides the status bar over it.
+    /// A client's explicit phone-mode request overrides the session default.
     #[cfg(feature = "flutter")]
-    pub(super) mobile_fullscreen: bool,
+    pub(super) mobile_fullscreen: Option<bool>,
     pub(super) pending_client_sized_placement: Option<PendingClientSizedPlacement>,
     pub(super) pending_auxiliary_toplevel_placement: Option<PendingAuxiliaryToplevelPlacement>,
     pub(super) placed_transient_parent: Option<ObjectId>,

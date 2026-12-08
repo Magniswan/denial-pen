@@ -48,6 +48,7 @@ class ShadeReferenceGeometry extends InheritedWidget {
     final scale = scaleOf(context);
     return ShadeHeaderLayout(
       height: media.size.height * scale,
+      width: media.size.width * scale,
       scale: scale,
       topPadding: media.padding.top * scale,
       textScale: media.textScaler.scale(1) * scale,

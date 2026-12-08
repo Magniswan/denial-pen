@@ -413,6 +413,14 @@ fn render_audit_enabled() -> bool {
 }
 
 fn main() {
+    #[cfg(feature = "flutter")]
+    if std::env::args().skip(1).eq(["--pen-session-password"]) {
+        if let Err(error) = authentication::pen_password::settings() {
+            eprintln!("Denial session password: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(feature = "xwayland")]
     xwayland_exec::run_if_requested();
     #[cfg(feature = "flutter")]

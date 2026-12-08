@@ -395,6 +395,10 @@ impl WaylandFrontend {
     /// state, so layout membership, placement and stacking remain one policy.
     pub(super) fn reconcile_xdg_parent_change(&mut self, window: &Window) {
         let previous_target = self.window_geometry_target(window);
+        #[cfg(feature = "flutter")]
+        if self.window_on_phone(window) {
+            self.configure_mobile_window(window);
+        }
         self.reconcile_window_layout(window);
         self.reconcile_xdg_transient_window_placement(window);
         self.raise_window(window, false);
@@ -431,7 +435,7 @@ impl WaylandFrontend {
         window: &Window,
     ) -> Option<Rectangle<i32, Logical>> {
         #[cfg(feature = "flutter")]
-        if self.window_on_phone(window) {
+        if self.window_on_phone(window) && !self.compact_phone_dialog(window) {
             return None;
         }
         let root = window.toplevel()?.wl_surface();
@@ -1043,6 +1047,8 @@ impl WaylandFrontend {
                 .map(|bounds| super::app_scale::client_bounds(toplevel.wl_surface(), bounds));
             let fit_initial = std::env::var_os("DENIAL_FIT_INITIAL_WINDOWS").is_some()
                 && !toplevel.is_initial_configure_sent();
+            #[cfg(feature = "flutter")]
+            let fit_initial = fit_initial && !self.compact_phone_dialog(window);
             toplevel.with_pending_state(|pending| {
                 pending.bounds = bounds;
                 // On the embedded panel some GTK/GPUI clients ignore

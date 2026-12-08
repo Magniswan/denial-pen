@@ -3,7 +3,7 @@ import 'package:denial_desktop/src/state/reference_shell_controller.dart';
 import 'dart:math' as math;
 
 import 'package:denial_flutter_sdk/popups.dart';
-import 'package:flutter/material.dart' show Icons;
+import 'package:flutter/material.dart' show Icons, Material, TextButton;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +29,8 @@ import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/tokens.dart';
 
 import '../../desktop/settings_application.dart';
+import '../../desktop/desktop_app_volume_manager.dart';
+import '../../desktop/desktop_audio_device_dropdown.dart';
 import '../connectivity/bluetooth_detail_surface.dart';
 import '../connectivity/wifi_detail_surface.dart';
 import '../connectivity/mobile_data_tile.dart';
@@ -289,13 +291,41 @@ class _ShadeChrome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final header = ShadeReferenceGeometry.headerOf(context);
-    final contentTop =
-        header.contentTop / ShadeReferenceGeometry.scaleOf(context);
-    return Stack(
-      fit: StackFit.expand,
+    final scale = ShadeReferenceGeometry.scaleOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Positioned.fill(
-          top: contentTop,
+        SizedBox(height: header.contentTop / scale),
+        if (header.narrow) ...[
+          Padding(
+            padding: EdgeInsets.only(
+              left: padding.left + 28,
+              right: padding.right + 28,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: header.headerHeight / scale,
+                  child: Align(
+                    alignment: AlignmentDirectional.topEnd,
+                    child: WaterReveal(
+                      progress: progress,
+                      start: 0.4,
+                      span: 0.3,
+                      child: const _ShadeHeaderActions(),
+                    ),
+                  ),
+                ),
+                SizedBox(height: header.bodyGap / scale),
+                _ShadePageSelector(page: page, onChanged: onPageChanged),
+                SizedBox(height: header.bodyGap / scale),
+              ],
+            ),
+          ),
+        ],
+        Expanded(
           child: _ShadePager(
             progress: progress,
             closed: closed,
@@ -305,6 +335,60 @@ class _ShadeChrome extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ShadePageSelector extends StatelessWidget {
+  const _ShadePageSelector({required this.page, required this.onChanged});
+
+  final ShadePage page;
+  final ValueChanged<ShadePage>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.shellTheme;
+    final inverse = ShadeReferenceGeometry.inverseScaleOf(context);
+    return Material(
+      color: theme.cardColor(context.shellColors.chip),
+      borderRadius: theme.borderRadius(24),
+      child: Padding(
+        padding: EdgeInsets.all(3 * inverse),
+        child: Row(
+          children: [
+            for (final item in ShadePage.values)
+              Expanded(
+                child: Semantics(
+                  selected: item == page,
+                  child: TextButton(
+                    onPressed: onChanged == null
+                        ? null
+                        : () => onChanged!(item),
+                    style: TextButton.styleFrom(
+                      backgroundColor: item == page ? theme.accent : null,
+                      foregroundColor: item == page
+                          ? theme.accentPalette.onPrimary
+                          : context.shellColors.panelText,
+                      minimumSize: Size(0, 44 * inverse),
+                      padding: EdgeInsets.symmetric(horizontal: 4 * inverse),
+                      textStyle: ShellText.base.copyWith(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    child: Text(
+                      item == ShadePage.notifications
+                          ? context.l10n.notificationsTitle
+                          : context.l10n.quickSettingsControls,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -472,6 +556,33 @@ class _ShadePagerState extends State<_ShadePager>
   /// A landscape shade shows both pages at once, notifications at the start
   /// and the controls at the end, each one and a half phones wide.
   Widget _buildSideBySide(double width) {
+    final header = ShadeReferenceGeometry.headerOf(context);
+    if (header.compact) {
+      final scale = ShadeReferenceGeometry.scaleOf(context);
+      final notifications =
+          header.notificationColumnWidth(width * scale) / scale;
+      return ShadeDismissGesture(
+        progress: widget.progress,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: notifications,
+              child: _NotificationCenterPage(
+                progress: widget.progress,
+                closed: widget.closed,
+                active: widget.active,
+              ),
+            ),
+            Container(
+              width: 1 / scale,
+              color: context.shellColors.hairlineSoft,
+            ),
+            Expanded(child: _ControlCenterPage(progress: widget.progress)),
+          ],
+        ),
+      );
+    }
     final column = math.min(
       colorOsReferenceShortSide * _landscapeShadeGrowth,
       width / 2,
@@ -645,24 +756,38 @@ class _ControlCenterPage extends StatelessWidget {
         child: Column(
           children: [
             // The status bar draws the grown clock and date in this block.
-            SizedBox(
-              height: header.headerHeight / scale,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  // Water, like the tiles: it follows the shade and is
-                  // gone before the shade is.
-                  child: WaterReveal(
-                    progress: progress,
-                    start: 0.4,
-                    span: 0.3,
-                    child: const _ShadeHeaderActions(),
+            if (!header.narrow)
+              SizedBox(
+                height: header.headerHeight / scale,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (header.compact)
+                        Expanded(
+                          child: Text(
+                            context.l10n.quickSettingsControls,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: ShellText.base.copyWith(
+                              color: context.shellColors.panelText,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      WaterReveal(
+                        progress: progress,
+                        start: 0.4,
+                        span: 0.3,
+                        child: const _ShadeHeaderActions(),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            ),
-            SizedBox(height: header.bodyGap / scale),
+            if (!header.narrow) SizedBox(height: header.bodyGap / scale),
             Expanded(
               child: SingleChildScrollView(
                 primary: false,
@@ -705,7 +830,8 @@ class _NotificationCenterPage extends ConsumerWidget {
         padding: EdgeInsets.fromLTRB(padding.left, 0, padding.right, 0),
         child: Column(
           children: [
-            SizedBox(height: (header.headerHeight + header.bodyGap) / scale),
+            if (!header.narrow)
+              SizedBox(height: (header.headerHeight + header.bodyGap) / scale),
             Expanded(
               child: ClipRect(
                 // On short screens, scrolling cards must not cover the small
@@ -850,7 +976,7 @@ class _QuickSettingsTilesSection extends ConsumerWidget {
     final scale = ShadeReferenceGeometry.scaleOf(context);
     final tallLandscape =
         view.width > view.height && view.height * scale >= 360;
-    return QuickSettingsTiles(
+    final tiles = QuickSettingsTiles(
       expansionProgress: progress,
       // The wider landscape columns get tiles taller in proportion.
       heightFactor: tallLandscape ? _landscapeShadeGrowth : 1,
@@ -895,6 +1021,25 @@ class _QuickSettingsTilesSection extends ConsumerWidget {
       },
       onToggleDnd: notificationController.toggleDoNotDisturb,
       onCycleProfile: quickSettingsController.cycleProfile,
+    );
+    if (ref.watch(referenceShellProvider.select((state) => state.locked))) {
+      return tiles;
+    }
+    final outputs = ref.watch(audioDevicesProvider);
+    final controller = ref.read(audioDevicesProvider.notifier);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        tiles,
+        const SizedBox(height: 14),
+        DashboardAudioDeviceDropdown(
+          state: outputs,
+          onRefresh: controller.refresh,
+          onSelected: controller.select,
+        ),
+        const SizedBox(height: 10),
+        const DashboardMixer(),
+      ],
     );
   }
 }

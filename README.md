@@ -1,3 +1,5 @@
+**词典笔移植分支** · 桌面由 Doctor Logix 和 Denial 贡献者开发。此分支维护 RK3562 上的合成器、桌面壳和输入适配。[原仓库](https://github.com/denialwm/denial) · [移植说明与贡献入口](PEN_PORT.md)
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/branding/denial-dark.svg">

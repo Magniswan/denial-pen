@@ -132,6 +132,7 @@ class _BottomGestureHandleState extends ConsumerState<BottomGestureHandle>
         (state) => (
           overviewVisible: state.overviewVisible,
           hasSwitchTarget: state.canSwitchApps,
+          immersive: state.statusBarHidden && !state.quickSettingsEngaged,
         ),
       ),
     );
@@ -179,15 +180,17 @@ class _BottomGestureHandleState extends ConsumerState<BottomGestureHandle>
               child: SizedBox(
                 width: ReferenceShellMetrics.gestureHitWidth,
                 height: ReferenceShellMetrics.gestureHitHeight,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 20),
-                  child: Center(
-                    child: CompositedTranslation(
-                      translation: _lift,
-                      child: LiquidPill(liquid: _liquid),
-                    ),
-                  ),
-                ),
+                child: shell.immersive
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 20),
+                        child: Center(
+                          child: CompositedTranslation(
+                            translation: _lift,
+                            child: LiquidPill(liquid: _liquid),
+                          ),
+                        ),
+                      ),
               ),
             ),
           ),

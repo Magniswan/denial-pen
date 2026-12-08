@@ -2,6 +2,16 @@
 
 use super::managed_window::ManagedWindow;
 use super::*;
+
+#[cfg(feature = "flutter")]
+static PHONE_DEFAULT_FULLSCREEN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    std::env::var_os("DENIAL_MOBILE_DEFAULT_FULLSCREEN").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+});
+static RESIZE_ON_SCREEN_KEYBOARD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    std::env::var_os("DENIAL_RESIZE_ON_SCREEN_KEYBOARD").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+});
 use smithay::reexports::wayland_server::{Client, DataInit, Dispatch, GlobalDispatch, New};
 
 pub mod protocol {
@@ -213,9 +223,14 @@ impl Dispatch<DenialInsetsManagerV1, ()> for RuntimeState {
                 resource.inset(height, 0);
                 frontend.keyboard_insets.objects.push(KeyboardInset {
                     resource,
-                    surface,
+                    surface: surface.clone(),
                     sent: height,
                 });
+                if *RESIZE_ON_SCREEN_KEYBOARD
+                    && let Some(window) = frontend.window_for_root_surface(&surface)
+                {
+                    frontend.configure_mobile_window(&window);
+                }
                 // The shell stops lifting the surface's window.
                 state.scene_sync.mark_dirty();
             }
@@ -238,10 +253,18 @@ impl Dispatch<DenialKeyboardInsetV1, ()> for RuntimeState {
 
     fn destroyed(state: &mut Self, _client: ClientId, resource: &DenialKeyboardInsetV1, _: &()) {
         if let Some(frontend) = state.wayland.as_mut() {
+            let surface = frontend.keyboard_insets.objects.iter()
+                .find(|object| object.resource == *resource)
+                .map(|object| object.surface.clone());
             frontend
                 .keyboard_insets
                 .objects
                 .retain(|object| object.resource != *resource);
+            if *RESIZE_ON_SCREEN_KEYBOARD
+                && let Some(window) = surface.and_then(|surface| frontend.window_for_root_surface(&surface))
+            {
+                frontend.configure_mobile_window(&window);
+            }
         }
         state.scene_sync.mark_dirty();
     }
@@ -278,9 +301,23 @@ impl WaylandFrontend {
 
     /// The shell's keyboard starts moving to `height` logical pixels over
     /// `duration` milliseconds.
-    pub(super) fn set_keyboard_height(&mut self, height: u32, duration: u32) {
+    pub(super) fn set_keyboard_height(&mut self, height: u32, duration: u32) -> bool {
+        if self.keyboard_insets.height == height {
+            return false;
+        }
         self.keyboard_insets.height = height;
         self.send_keyboard_insets(duration);
+        if !*RESIZE_ON_SCREEN_KEYBOARD || !self.mobile_shell {
+            return false;
+        }
+        let windows = self.space.elements().cloned().collect::<Vec<_>>();
+        for window in &windows {
+            if self.mobile_window_geometry(window).is_some() {
+                self.configure_mobile_window(window);
+            }
+        }
+        self.client_input_route_cache = None;
+        true
     }
 
     fn send_keyboard_insets(&mut self, duration: u32) {
@@ -335,7 +372,7 @@ impl WaylandFrontend {
             // surfaces retain their independent placement policy.
             let windows = windows
                 .into_iter()
-                .filter(|window| self.mobile_window_geometry(window).is_some())
+                .filter(|window| self.mobile_application_area(window).is_some())
                 .collect::<Vec<_>>();
             self.mobile_shell = false;
             for window in &windows {
@@ -343,7 +380,7 @@ impl WaylandFrontend {
                     .window_root_surface(window)
                     .and_then(|root| self.window_record_for_surface_mut(&root.id()))
                 {
-                    record.mobile_fullscreen = false;
+                    record.mobile_fullscreen = None;
                 }
             }
             for window in &windows {
@@ -396,6 +433,13 @@ impl WaylandFrontend {
         &self,
         window: &Window,
     ) -> Option<Rectangle<i32, Logical>> {
+        if self.compact_phone_dialog(window) {
+            return None;
+        }
+        self.mobile_application_area(window)
+    }
+
+    fn mobile_application_area(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
         if !self.mobile_shell
             || ManagedWindow::new(window).is_some_and(|window| window.facts().override_redirect)
         {
@@ -427,25 +471,45 @@ impl WaylandFrontend {
             .or_else(|| self.phone_output())
             .map(|output| output.logical_geometry)
             .or_else(|| self.fallback_output_geometry())?;
-        let top = if self_managed(&root) || self.mobile_fullscreen(&root) {
+        let portrait = geometry.size.h >= geometry.size.w;
+        let top = if self_managed(&root) || self.mobile_fullscreen(window, &root) {
             0
         } else {
             MOBILE_STATUS_INSET.min((geometry.size.h - 1).max(0))
         };
         geometry.loc.y += top;
         geometry.size.h -= top;
+        if *RESIZE_ON_SCREEN_KEYBOARD && portrait && !self.keyboard_inset_surface(&root) {
+            let height = self
+                .keyboard_insets
+                .height
+                .min((geometry.size.h - 1).max(0) as u32);
+            geometry.size.h -= height as i32;
+        }
         Some(geometry)
     }
 
-    fn mobile_fullscreen(&self, root: &WlSurface) -> bool {
+    fn mobile_fullscreen(&self, window: &Window, root: &WlSurface) -> bool {
         self.window_record_for_surface(&root.id())
-            .is_some_and(|record| record.mobile_fullscreen)
+            .and_then(|record| record.mobile_fullscreen)
+            .unwrap_or_else(|| {
+                *PHONE_DEFAULT_FULLSCREEN && !self.window_has_transient_parent(window)
+            })
+    }
+
+    pub(super) fn compact_phone_dialog(&self, window: &Window) -> bool {
+        *PHONE_DEFAULT_FULLSCREEN
+            && self.window_on_phone(window)
+            && self.window_has_transient_parent(window)
+            && window
+                .toplevel()
+                .is_some_and(|t| !self.mobile_fullscreen(window, t.wl_surface()))
     }
 
     /// A phone window's own full-screen request: it fills the output, or
     /// returns below the status bar.
     pub(super) fn set_mobile_fullscreen(&mut self, window: &Window, fullscreen: bool) -> bool {
-        if self.mobile_window_geometry(window).is_none() {
+        if self.mobile_application_area(window).is_none() {
             return false;
         }
         let Some(record) = self
@@ -454,12 +518,42 @@ impl WaylandFrontend {
         else {
             return false;
         };
-        record.mobile_fullscreen = fullscreen;
+        record.mobile_fullscreen = Some(fullscreen);
         self.configure_mobile_window(window);
         true
     }
 
     pub(super) fn configure_mobile_window(&mut self, window: &Window) {
+        if self.compact_phone_dialog(window) {
+            // set_parent may arrive after the initial toplevel configuration.
+            // Return control of the dialog's natural size to the client.
+            if let Some(toplevel) = window.toplevel() {
+                toplevel.with_pending_state(|p| {
+                    p.size = None;
+                    p.fullscreen_output = None;
+                    for state in [
+                        xdg_toplevel::State::Fullscreen,
+                        xdg_toplevel::State::Maximized,
+                        xdg_toplevel::State::TiledTop,
+                        xdg_toplevel::State::TiledBottom,
+                        xdg_toplevel::State::TiledLeft,
+                        xdg_toplevel::State::TiledRight,
+                    ] {
+                        p.states.unset(state);
+                    }
+                });
+                toplevel.send_pending_configure();
+                if let Some(record) =
+                    self.window_record_for_surface_mut(&toplevel.wl_surface().id())
+                    && record
+                        .geometry_intent
+                        .is_some_and(|i| i.authority == WindowGeometryAuthority::Exact)
+                {
+                    record.geometry_intent = None;
+                }
+            }
+            return;
+        }
         let Some(target) = self.mobile_window_geometry(window) else {
             return;
         };
@@ -467,7 +561,7 @@ impl WaylandFrontend {
             configure_mobile_toplevel(
                 toplevel,
                 target.size,
-                self.mobile_fullscreen(toplevel.wl_surface()),
+                self.mobile_fullscreen(window, toplevel.wl_surface()),
             );
         }
         // An unchanged geometry target can still need a state-only configure.

@@ -29,6 +29,7 @@ class _StatusGeometry {
       referenceScale = colorOsShadeScaleForViewport(MediaQuery.sizeOf(context)),
       header = ShadeHeaderLayout(
         height: MediaQuery.sizeOf(context).height,
+        width: MediaQuery.sizeOf(context).width,
         scale: colorOsShadeScaleForViewport(MediaQuery.sizeOf(context)),
         topPadding: MediaQuery.paddingOf(context).top,
         textScale: MediaQuery.textScalerOf(context).scale(1),
@@ -89,7 +90,9 @@ class _StatusGeometry {
     final clockScale = 1 + (header.clockFontSize / clockSize - 1) * fraction;
     final dateAlpha = unit((fraction - 0.6) / 0.4);
     final view = MediaQuery.sizeOf(context);
-    final dateWidth = view.width > view.height
+    final dateWidth = view.width > view.height && header.compact
+        ? header.notificationColumnWidth(view.width)
+        : view.width > view.height
         ? math.min(
             colorOsReferenceShortSide *
                 colorOsLandscapeColumnGrowth *
@@ -104,7 +107,26 @@ class _StatusGeometry {
         child: Transform.scale(
           scale: clockScale,
           alignment: AlignmentDirectional.topStart,
-          child: _StatusClock(color: color),
+          child: header.narrow
+              ? ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth:
+                        math.max(
+                          0,
+                          view.width -
+                              clockStart * 2 -
+                              header.portraitActionWidth * fraction -
+                              MediaQuery.paddingOf(context).horizontal,
+                        ) /
+                        clockScale,
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: _StatusClock(color: color),
+                  ),
+                )
+              : _StatusClock(color: color),
         ),
       ),
       if (dateAlpha > 0)
@@ -113,7 +135,9 @@ class _StatusGeometry {
           end: view.width - dateWidth + clockStart,
           top:
               clockTop +
-              clockSize * clockScale * header.textScale +
+              (header.narrow
+                  ? header.clockRowHeight
+                  : clockSize * clockScale * header.textScale) +
               header.dateGap,
           child: _StatusDate(
             fontSize: header.dateFontSize,

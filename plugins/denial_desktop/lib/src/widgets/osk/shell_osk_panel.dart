@@ -12,8 +12,11 @@ import 'package:denial_flutter_sdk/shell_theme.dart';
 import 'package:denial_flutter_sdk/tokens.dart';
 
 import 'package:denial_desktop/src/state/reference_shell_metrics.dart';
+import 'package:denial_desktop/src/state/floating_keyboard_layout.dart';
 import 'package:denial_desktop/src/widgets/osk/osk_layouts.dart';
 import 'package:denial_desktop/src/widgets/osk/osk_pinyin.dart';
+
+import 'osk_key_metrics.dart';
 
 enum ShellOskKeyAction { text, key, space, backspace, enter, replace }
 
@@ -127,6 +130,9 @@ class ShellOskPanel extends StatefulWidget {
     this.onPredict,
     this.shortcuts = false,
     this.onShortcutsChanged,
+    this.floating = false,
+    this.onMove,
+    this.onDismiss,
   });
 
   /// The letters to show; US QWERTY without one.
@@ -150,6 +156,9 @@ class ShellOskPanel extends StatefulWidget {
   /// A portrait panel shows its row of shortcut keys.
   final bool shortcuts;
   final ValueChanged<bool>? onShortcutsChanged;
+  final bool floating;
+  final ValueChanged<Offset>? onMove;
+  final VoidCallback? onDismiss;
 
   @override
   State<ShellOskPanel> createState() => _ShellOskPanelState();
@@ -220,6 +229,7 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   bool _visible = true;
 
   _OskLayer _layer = _OskLayer.letters;
+  _OskLayer _layerBeforeEmoji = _OskLayer.letters;
   _Shift _shift = _Shift.off;
 
   /// Shift was set by automatic capitals, which may also clear it.
@@ -247,6 +257,7 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   OskPinyin? _pinyinTable;
   bool _pinyinLoading = false;
   bool _pinyinEnabled = false;
+  bool _expandedCandidates = false;
   String _spelling = '';
   int _predictionSerial = 0;
 
@@ -429,8 +440,11 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   void _remember(String text) {
     _typed += text;
     if (_typed.length > 64) {
-      _typed = _typed.substring(_typed.length - 32);
-      _typedFromStart = false;
+      final characters = _typed.characters;
+      if (characters.length > 32) {
+        _typed = characters.skip(characters.length - 32).toString();
+        _typedFromStart = false;
+      }
     }
   }
 
@@ -602,17 +616,28 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
 
   bool get _usingPinyin => _pinyinEnabled && _pinyinAvailable;
 
+  bool get _canUseEmoji {
+    final input = _input;
+    return input != null &&
+        input.active &&
+        input.contentPurpose == _ContentType.purposeNormal &&
+        input.contentHint &
+                (_ContentType.hintHidden | _ContentType.hintSensitive) ==
+            0;
+  }
+
   Future<void> _togglePinyin() async {
     if (!_pinyinAvailable || _pinyinLoading) return;
-    _pinyinLoading = true;
+    setState(() => _pinyinLoading = true);
     try {
       _pinyinTable ??= await OskPinyin.load(_pinyinPath!);
     } on FileSystemException {
       return;
     } finally {
-      _pinyinLoading = false;
+      if (mounted) setState(() => _pinyinLoading = false);
     }
     if (!mounted || !_pinyinAvailable) return;
+    if (_spelling.isNotEmpty) _commitPinyin(_spelling);
     setState(() {
       _pinyinEnabled = !_pinyinEnabled;
       _clearPinyin();
@@ -621,12 +646,15 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   }
 
   void _clearPinyin() {
+    _expandedCandidates = false;
     if (_spelling.isEmpty) return;
     _spelling = '';
     _strip.value = const [];
   }
 
   void _commitPinyin(String text) {
+    _pinyinTable?.remember(_spelling, text);
+    if (_expandedCandidates) setState(() => _expandedCandidates = false);
     _clearPinyin();
     widget.onKey?.call(ShellOskKeyIntent.text(text));
   }
@@ -815,7 +843,7 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
       return;
     }
     final accent = touch == null ? null : touch.accents?[touch.accent];
-    final text = accent == null
+    var text = accent == null
         ? spec.outputText(capital: capital)
         : capital
         ? accent.toUpperCase()
@@ -824,11 +852,31 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
       final letter = text.toLowerCase();
       if (RegExp(r'^[a-z]$').hasMatch(letter) && _spelling.length < 32) {
         _spelling += letter;
-        _strip.value = _pinyinTable!.candidates(_spelling);
+        _strip.value = _pinyinTable!.candidates(_spelling, limit: 512);
         return;
       }
     }
-    if (_spelling.isNotEmpty) _clearPinyin();
+    if (_usingPinyin &&
+        text == "'" &&
+        _spelling.isNotEmpty &&
+        !_spelling.endsWith("'")) {
+      _spelling += "'";
+      _strip.value = _pinyinTable!.candidates(_spelling, limit: 512);
+      return;
+    }
+    if (_spelling.isNotEmpty) _commitPinyin(_strip.value.first);
+    if (_usingPinyin) {
+      text =
+          const {
+            ',': '，',
+            '.': '。',
+            '?': '？',
+            '!': '！',
+            ':': '：',
+            ';': '；',
+          }[text] ??
+          text;
+    }
     if (text.isNotEmpty && _separators.contains(text)) {
       _sendSeparator(ShellOskKeyIntent.text(text), text);
       return;
@@ -886,7 +934,11 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
       case _OskControl.backspace:
         _backspace();
       case _OskControl.enter:
-        _sendTyped(const ShellOskKeyIntent.enter(), '\n');
+        if (_usingPinyin && _spelling.isNotEmpty) {
+          _commitPinyin(_strip.value.first);
+        } else {
+          _sendTyped(const ShellOskKeyIntent.enter(), '\n');
+        }
       case _OskControl.ctrl || _OskControl.alt:
         _toggleModifier(control);
       case _OskControl.escape:
@@ -940,7 +992,7 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   void _backspace() {
     if (_usingPinyin && _spelling.isNotEmpty && !_ctrlArmed && !_altArmed) {
       _spelling = _spelling.substring(0, _spelling.length - 1);
-      _strip.value = _pinyinTable!.candidates(_spelling);
+      _strip.value = _pinyinTable!.candidates(_spelling, limit: 512);
       return;
     }
     if (_ctrlArmed || _altArmed) {
@@ -959,7 +1011,7 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
     }
     widget.onKey?.call(const ShellOskKeyIntent.backspace());
     _update(() {
-      if (_typed.isNotEmpty) _typed = _typed.substring(0, _typed.length - 1);
+      _typed = _typed.characters.skipLast(1).toString();
     });
   }
 
@@ -983,6 +1035,27 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
     });
   }
 
+  void _toggleEmoji() {
+    widget.onKeyDown?.call();
+    if (_spelling.isNotEmpty) _commitPinyin(_strip.value.first);
+    if (_layer == _OskLayer.emoji) {
+      _setLayer(_layerBeforeEmoji);
+    } else {
+      _layerBeforeEmoji = _layer;
+      _setLayer(_OskLayer.emoji);
+    }
+  }
+
+  void _insertEmoji(String emoji) {
+    widget.onKeyDown?.call();
+    widget.onKey?.call(ShellOskKeyIntent.text(emoji));
+    _update(() {
+      _ctrlArmed = false;
+      _altArmed = false;
+      _remember(emoji);
+    });
+  }
+
   /// Space or Enter: typed text, or a shortcut while Ctrl or Alt is armed.
   void _sendTyped(ShellOskKeyIntent intent, String text) {
     if (_ctrlArmed || _altArmed) {
@@ -998,6 +1071,8 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
 
   /// A key after which the panel no longer knows what precedes the cursor.
   void _sendCursorKey(ShellOskKeyIntent intent) {
+    if (_spelling.isNotEmpty && intent.key != 'Escape')
+      _commitPinyin(_strip.value.first);
     _clearPinyin();
     widget.onKey?.call(intent);
     _update(() {
@@ -1033,6 +1108,7 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
     _OskLayer.letters => _letterRows,
     _OskLayer.numbers => _numberRows,
     _OskLayer.symbols => _extraSymbolRows,
+    _OskLayer.emoji => _letterRows,
   };
 
   void _toggleShortcuts() {
@@ -1044,11 +1120,10 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   Widget build(BuildContext context) {
     final rows = _rows;
     final safeBottom = MediaQuery.paddingOf(context).bottom;
-    final suggestions = widget.predictions == null && !_pinyinAvailable
-        ? null
-        : _strip;
+    final suggestions = _strip;
     final view = MediaQuery.sizeOf(context);
-    final atSides = ReferenceShellMetrics.oskShortcutsAtSides(view);
+    final atSides =
+        !widget.floating && ReferenceShellMetrics.oskShortcutsAtSides(view);
     final shortcutRow = widget.shortcuts && !atSides;
     _ctrlOnSymbols = !atSides && !shortcutRow;
 
@@ -1056,18 +1131,25 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
       builder: (context, constraints) {
         final compact =
             constraints.maxWidth < 560 || constraints.maxHeight < 390;
-        final stripHeight = suggestions == null
-            ? 0.0
-            : ReferenceShellMetrics.oskSuggestionStripHeight;
-        final horizontalPadding = compact ? 8.0 : 12.0;
+        const stripHeight = FloatingKeyboardLayout.toolbarHeight;
+        final emojiOpen = _layer == _OskLayer.emoji;
+        final horizontalPadding = OskKeyMetrics.horizontalPadding(
+          constraints.maxWidth,
+        );
         final padding = EdgeInsets.fromLTRB(
           horizontalPadding,
-          suggestions != null ? 2.0 : (compact ? 10.0 : 14.0),
+          4,
           horizontalPadding,
-          math.max(safeBottom + 6, compact ? 22.0 : 26.0),
+          widget.floating
+              ? 6.0
+              : math.max(safeBottom + 6, compact ? 22.0 : 26.0),
         );
-        final keyGap = compact ? 5.0 : 6.0;
-        final rowGap = compact ? 6.0 : 7.0;
+        final keyGap = OskKeyMetrics.gap(constraints.maxWidth);
+        final rowGap = widget.floating
+            ? 4.0
+            : compact
+            ? 5.0
+            : 7.0;
         final size = Size(
           constraints.maxWidth,
           math.max(0, constraints.maxHeight - stripHeight),
@@ -1156,7 +1238,6 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
             ),
           ),
         );
-        if (suggestions == null) return keys;
         return Column(
           children: [
             SizedBox(
@@ -1164,16 +1245,55 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
               child: ValueListenableBuilder<List<String>>(
                 valueListenable: suggestions,
                 builder: (context, words, _) => _SuggestionStrip(
-                  words: words,
+                  words: emojiOpen ? const [] : words,
                   onSelected: _pickSuggestion,
                   pinyinEnabled: _usingPinyin,
-                  onPinyin: _pinyinAvailable ? _togglePinyin : null,
-                  shortcuts: atSides ? null : widget.shortcuts,
+                  pinyinLoading: _pinyinLoading,
+                  onPinyin: _pinyinAvailable && !emojiOpen
+                      ? _togglePinyin
+                      : null,
+                  shortcuts: atSides || emojiOpen ? null : widget.shortcuts,
                   onShortcuts: _toggleShortcuts,
+                  spelling: _usingPinyin ? _spelling : '',
+                  onMove: widget.onMove,
+                  onDismiss: widget.onDismiss,
+                  emojiOpen: emojiOpen,
+                  onEmoji: _canUseEmoji ? _toggleEmoji : null,
+                  onEmojiBackspace: emojiOpen
+                      ? () {
+                          widget.onKeyDown?.call();
+                          _backspace();
+                        }
+                      : null,
+                  expanded: _expandedCandidates,
+                  onExpand: !emojiOpen && _usingPinyin && _spelling.isNotEmpty
+                      ? () => setState(
+                          () => _expandedCandidates = !_expandedCandidates,
+                        )
+                      : null,
                 ),
               ),
             ),
-            keys,
+            if (emojiOpen)
+              SizedBox.fromSize(
+                size: size,
+                child: _KeyboardEmojiGrid(onSelected: _insertEmoji),
+              )
+            else
+              ValueListenableBuilder<List<String>>(
+                valueListenable: suggestions,
+                child: keys,
+                builder: (context, words, child) =>
+                    _expandedCandidates && _usingPinyin && _spelling.isNotEmpty
+                    ? SizedBox.fromSize(
+                        size: size,
+                        child: _CandidateGrid(
+                          words: words,
+                          onSelected: _pickSuggestion,
+                        ),
+                      )
+                    : child!,
+              ),
           ],
         );
       },
@@ -1535,7 +1655,10 @@ class _OskKeyCap extends StatelessWidget {
       ctrlOnSymbols: ctrlOnSymbols,
     );
     final capital = shift != _Shift.off;
-    var background = selected
+    final primary = control == _OskControl.enter;
+    var background = primary
+        ? theme.accentPalette.primary
+        : selected
         ? theme.accentPalette.container
         : control == _OskControl.space
         ? context.shellColors.surfaceContainerHighest
@@ -1545,60 +1668,94 @@ class _OskKeyCap extends StatelessWidget {
     if (pressed) {
       background = Color.lerp(
         background,
-        selected ? theme.accentPalette.onContainer : accent,
-        0.4,
+        primary ? theme.accentPalette.onPrimary : accent,
+        0.2,
       )!;
     }
-    final foreground = selected
-        ? theme.accentPalette.onContainer
-        : control == null || pressed
-        ? context.shellColors.panelText
-        : context.shellColors.textSecondary;
+    final foreground = _readableOn(
+      primary
+          ? theme.accentPalette.onPrimary
+          : selected
+          ? theme.accentPalette.onContainer
+          : context.shellColors.panelText,
+      background,
+    );
     final icon = control == _OskControl.shift && shift == _Shift.locked
         ? Icons.keyboard_capslock_rounded
         : spec.icon;
 
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: spec.semanticLabel(shift: shift, l10n: context.l10n),
-      onTap: onActivate,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: theme.borderRadius(12),
-          border: Border.all(
-            color: selected || pressed
-                ? accent
-                : context.shellColors.hairlineSoft,
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final letterSize = OskKeyMetrics.letterSize(
+          bounds.maxWidth,
+          bounds.maxHeight,
+        );
+        final labelSize = control != null
+            ? OskKeyMetrics.functionSize(bounds.maxWidth, bounds.maxHeight)
+            : letterSize;
+        return Semantics(
+          button: true,
+          selected: selected,
+          label: spec.semanticLabel(shift: shift, l10n: context.l10n),
+          onTap: onActivate,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(
+                OskKeyMetrics.radius(bounds.maxWidth, bounds.maxHeight),
+              ),
+              border: Border.all(
+                color: selected || pressed
+                    ? accent
+                    : context.shellColors.hairlineSoft,
+              ),
+            ),
+            child: Center(
+              child: control == _OskControl.space && spaceLabel != null
+                  ? _OskKeyLabel(
+                      label: spaceLabel!,
+                      color: foreground,
+                      size: _OskLabelSize.shortcut,
+                      fontSize: labelSize,
+                    )
+                  : icon == null
+                  ? _OskKeyLabel(
+                      label: spec.labelText(
+                        capital: capital,
+                        ctrlArmed: ctrlArmed && ctrlOnSymbols,
+                        l10n: context.l10n,
+                      ),
+                      color: foreground,
+                      fontSize: labelSize,
+                      size: spec.isShortcut
+                          ? _OskLabelSize.shortcut
+                          : spec.flex >= 28
+                          ? _OskLabelSize.wide
+                          : _OskLabelSize.key,
+                    )
+                  : Icon(
+                      icon,
+                      color: foreground,
+                      size: OskKeyMetrics.iconSize(
+                        bounds.maxWidth,
+                        bounds.maxHeight,
+                      ),
+                    ),
+            ),
           ),
-        ),
-        child: Center(
-          child: control == _OskControl.space && spaceLabel != null
-              ? _OskKeyLabel(
-                  label: spaceLabel!,
-                  color: context.shellColors.textSecondary,
-                  size: _OskLabelSize.shortcut,
-                )
-              : icon == null
-              ? _OskKeyLabel(
-                  label: spec.labelText(
-                    capital: capital,
-                    ctrlArmed: ctrlArmed && ctrlOnSymbols,
-                    l10n: context.l10n,
-                  ),
-                  color: foreground,
-                  size: spec.isShortcut
-                      ? _OskLabelSize.shortcut
-                      : spec.flex >= 28
-                      ? _OskLabelSize.wide
-                      : _OskLabelSize.key,
-                )
-              : Icon(icon, color: foreground, size: spec.isShortcut ? 26 : 30),
-        ),
-      ),
+        );
+      },
     );
   }
+}
+
+Color _readableOn(Color preferred, Color background) {
+  final base = background.computeLuminance();
+  final label = preferred.computeLuminance();
+  if ((math.max(base, label) + 0.05) / (math.min(base, label) + 0.05) >= 4.5) {
+    return preferred;
+  }
+  return base > 0.179 ? const Color(0xff000000) : const Color(0xffffffff);
 }
 
 enum _OskLabelSize { key, wide, shortcut }
@@ -1608,27 +1765,31 @@ class _OskKeyLabel extends StatelessWidget {
     required this.label,
     required this.color,
     required this.size,
+    this.fontSize,
   });
 
   final String label;
   final Color color;
   final _OskLabelSize size;
+  final double? fontSize;
 
   @override
   Widget build(BuildContext context) {
     final style = ShellText.cardTitle.copyWith(
       color: color,
-      fontSize: switch (size) {
-        _OskLabelSize.key => 25,
-        _OskLabelSize.wide => 22.5,
-        _OskLabelSize.shortcut => 17,
-      },
-      fontWeight: size == _OskLabelSize.key ? FontWeight.w600 : FontWeight.w700,
+      fontSize:
+          fontSize ??
+          switch (size) {
+            _OskLabelSize.key => 25,
+            _OskLabelSize.wide => 22.5,
+            _OskLabelSize.shortcut => 17,
+          },
+      fontWeight: FontWeight.w500,
       height: 1,
     );
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 2),
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Text(label, softWrap: false, style: style),
@@ -1677,8 +1838,10 @@ class _KeyPopup extends StatelessWidget {
     final labels = choices == null
         ? [bubble.placed.spec.outputText(capital: capital)]
         : [for (final choice in choices) shown(choice)];
+    final background = context.shellColors.surfaceContainerHighest;
+    final accent = context.shellTheme.accentPalette;
     final style = ShellText.cardTitle.copyWith(
-      color: context.shellColors.panelText,
+      color: _readableOn(context.shellColors.panelText, background),
       fontSize: 37.5,
       fontWeight: FontWeight.w600,
       height: 1,
@@ -1691,7 +1854,7 @@ class _KeyPopup extends StatelessWidget {
       child: IgnorePointer(
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: context.shellColors.surfaceContainerHighest,
+            color: background,
             borderRadius: context.shellTheme.borderRadius(14),
             border: Border.all(color: context.shellColors.hairline),
             boxShadow: const [
@@ -1711,22 +1874,25 @@ class _KeyPopup extends StatelessWidget {
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: choices != null && index == bubble.selected
-                            ? context.shellTheme.accentPalette.container
+                            ? accent.container
                             : null,
                         borderRadius: context.shellTheme.borderRadius(10),
                       ),
                       child: Center(
-                        child: Text(
-                          labels[index],
-                          softWrap: false,
-                          style: choices != null && index == bubble.selected
-                              ? style.copyWith(
-                                  color: context
-                                      .shellTheme
-                                      .accentPalette
-                                      .onContainer,
-                                )
-                              : style,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            labels[index],
+                            softWrap: false,
+                            style: choices != null && index == bubble.selected
+                                ? style.copyWith(
+                                    color: _readableOn(
+                                      accent.onContainer,
+                                      accent.container,
+                                    ),
+                                  )
+                                : style,
+                          ),
                         ),
                       ),
                     ),
@@ -1740,94 +1906,425 @@ class _KeyPopup extends StatelessWidget {
   }
 }
 
-/// Three suggestions, the one a space commits in the middle, and at the
-/// right end the key that shows and hides the shortcut row, lit while it
-/// shows; none where [shortcuts] is null.
+/// Intrinsically sized suggestions share the toolbar with its controls.
+/// A short candidate must not expand to the maximum width of a long phrase.
 class _SuggestionStrip extends StatelessWidget {
   const _SuggestionStrip({
     required this.words,
     required this.onSelected,
     this.pinyinEnabled = false,
+    this.pinyinLoading = false,
     this.onPinyin,
     required this.shortcuts,
     required this.onShortcuts,
+    required this.spelling,
+    this.onMove,
+    this.onDismiss,
+    required this.emojiOpen,
+    this.onEmoji,
+    this.onEmojiBackspace,
+    required this.expanded,
+    this.onExpand,
   });
-
   final List<String> words;
   final ValueChanged<String>? onSelected;
   final bool pinyinEnabled;
+  final bool pinyinLoading;
   final VoidCallback? onPinyin;
   final bool? shortcuts;
   final VoidCallback onShortcuts;
-
-  static const double _toggleWidth = 56;
+  final String spelling;
+  final ValueChanged<Offset>? onMove;
+  final VoidCallback? onDismiss;
+  final bool emojiOpen;
+  final VoidCallback? onEmoji;
+  final VoidCallback? onEmojiBackspace;
+  final bool expanded;
+  final VoidCallback? onExpand;
 
   @override
   Widget build(BuildContext context) {
-    String? at(int index) => index < words.length ? words[index] : null;
-    final slots = [at(1), at(0), at(2)];
-    final divider = SizedBox(
-      width: 1,
-      height: 26,
-      child: ColoredBox(color: context.shellColors.hairline),
-    );
-    final shortcuts = this.shortcuts;
-    return Row(
+    final colors = context.shellColors;
+    final accent = context.shellTheme.accentPalette;
+    final row = Row(
       children: [
-        // The middle suggestion stays over the space bar.
-        if (onPinyin != null)
+        if (onMove != null)
           Semantics(
-            button: true,
-            toggled: pinyinEnabled,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onPinyin,
-              child: SizedBox(
-                width: _toggleWidth,
-                child: Center(child: Text(pinyinEnabled ? '中' : '中/英')),
+            label: '拖动键盘',
+            child: SizedBox(
+              width: 44,
+              child: Icon(
+                Icons.drag_handle_rounded,
+                size: 20,
+                color: colors.textSecondary,
               ),
+            ),
+          ),
+        if (onPinyin != null)
+          _KeyboardToolbarButton(
+            label: pinyinLoading
+                ? '正在加载词库'
+                : pinyinEnabled
+                ? '切换到英文'
+                : '切换到中文',
+            onTap: onPinyin!,
+            child: Text(
+              pinyinLoading
+                  ? '…'
+                  : pinyinEnabled
+                  ? '中'
+                  : '英',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w500,
+                color: colors.panelText,
+              ),
+            ),
+          ),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (spelling.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, top: 2),
+                  child: Text(
+                    spelling,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textScaler: TextScaler.noScaling,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1,
+                      color: colors.panelText,
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: words.isEmpty
+                    ? const SizedBox.expand()
+                    : ListView.builder(
+                        key: ValueKey(spelling),
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.zero,
+                        itemCount: words.length,
+                        itemBuilder: (context, index) {
+                          final word = words[index];
+                          final first = index == 0;
+                          return Semantics(
+                            button: true,
+                            label: word,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: onSelected == null
+                                  ? null
+                                  : () => onSelected!(word),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minWidth: 44,
+                                  maxWidth: 180,
+                                ),
+                                child: Container(
+                                  margin: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                    vertical: 2,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  decoration: first
+                                      ? BoxDecoration(
+                                          color: accent.container,
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                        )
+                                      : null,
+                                  child: Center(
+                                    widthFactor: 1,
+                                    child: Text(
+                                      word,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 18,
+                                        height: 1,
+                                        fontWeight: first
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                        color: first
+                                            ? _readableOn(
+                                                accent.onContainer,
+                                                accent.container,
+                                              )
+                                            : colors.panelText,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+        if (onExpand != null)
+          _KeyboardToolbarButton(
+            label: expanded ? '收起候选' : '展开候选',
+            onTap: onExpand!,
+            child: Icon(
+              expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+              size: 22,
+              color: colors.textSecondary,
             ),
           )
         else if (shortcuts != null)
-          const SizedBox(width: _toggleWidth),
-        for (var index = 0; index < slots.length; index++) ...[
-          if (index > 0) divider,
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: slots[index] == null || onSelected == null
-                  ? null
-                  : () => onSelected!(slots[index]!),
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Text(
-                    slots[index] ?? '',
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: ShellText.cardTitle.copyWith(
-                      color: context.shellColors.panelText,
-                      // The letter keys' label size.
-                      fontSize: 25,
-                      fontWeight: FontWeight.w400,
-                      height: 1,
-                    ),
-                  ),
+          _ShortcutsToggle(width: 44, shown: shortcuts!, onTap: onShortcuts),
+        if (onEmoji != null)
+          _KeyboardToolbarButton(
+            label: emojiOpen ? '返回键盘' : '表情',
+            onTap: onEmoji!,
+            child: Icon(
+              emojiOpen
+                  ? Icons.keyboard_rounded
+                  : Icons.emoji_emotions_outlined,
+              size: 22,
+              color: colors.panelText,
+            ),
+          ),
+        if (onEmojiBackspace != null)
+          _KeyboardToolbarButton(
+            label: context.l10n.lockKeyboardBackspace,
+            onTap: onEmojiBackspace!,
+            child: Icon(
+              Icons.backspace_outlined,
+              size: 20,
+              color: colors.panelText,
+            ),
+          ),
+        if (onDismiss != null)
+          _KeyboardToolbarButton(
+            label: context.l10n.lockHideOnScreenKeyboard,
+            onTap: onDismiss!,
+            child: Icon(
+              Icons.keyboard_hide_rounded,
+              size: 22,
+              color: colors.textSecondary,
+            ),
+          ),
+      ],
+    );
+    if (onMove == null) return row;
+    // Taps on controls and horizontal candidate scrolling still have their
+    // own recognizers. The rest of the toolbar can move the whole panel.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onPanUpdate: (details) => onMove!(details.delta),
+      child: row,
+    );
+  }
+}
+
+class _KeyboardEmojiGrid extends StatelessWidget {
+  const _KeyboardEmojiGrid({required this.onSelected});
+
+  final ValueChanged<String> onSelected;
+
+  static const _emoji = [
+    '😀',
+    '😃',
+    '😄',
+    '😁',
+    '😆',
+    '😅',
+    '😂',
+    '🤣',
+    '🙂',
+    '🙃',
+    '😉',
+    '😊',
+    '🥰',
+    '😍',
+    '😘',
+    '😋',
+    '😜',
+    '🤪',
+    '🤔',
+    '🫡',
+    '🤫',
+    '😐',
+    '🙄',
+    '😏',
+    '😌',
+    '😴',
+    '😷',
+    '🤯',
+    '😎',
+    '🥳',
+    '😳',
+    '🥺',
+    '🥹',
+    '😢',
+    '😭',
+    '😤',
+    '😡',
+    '😱',
+    '🤗',
+    '🤝',
+    '👋',
+    '✋',
+    '👌',
+    '✌️',
+    '🤞',
+    '👍',
+    '👍🏻',
+    '👍🏽',
+    '👎',
+    '👊',
+    '👏',
+    '🙌',
+    '🙏',
+    '🫶',
+    '💪',
+    '👀',
+    '👩‍💻',
+    '👨‍👩‍👧‍👦',
+    '🐱',
+    '🐶',
+    '🐼',
+    '🐈‍⬛',
+    '🌹',
+    '🌈',
+    '☀️',
+    '⭐',
+    '✨',
+    '🔥',
+    '🎉',
+    '🎂',
+    '🎁',
+    '🍉',
+    '🍔',
+    '🍵',
+    '☕',
+    '💯',
+    '✅',
+    '❌',
+    '❓',
+    '💤',
+    '💬',
+    '💔',
+    '❤️',
+    '🩷',
+    '🧡',
+    '💛',
+    '💚',
+    '💙',
+    '💜',
+    '🤍',
+    '🖤',
+    '❤️‍🔥',
+    '🇨🇳',
+  ];
+
+  @override
+  Widget build(BuildContext context) => GridView.builder(
+    padding: const EdgeInsets.fromLTRB(6, 4, 6, 24),
+    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+      maxCrossAxisExtent: 52,
+      mainAxisExtent: 42,
+    ),
+    itemCount: _emoji.length,
+    itemBuilder: (context, index) {
+      final emoji = _emoji[index];
+      return Semantics(
+        button: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onSelected(emoji),
+          child: Center(
+            child: Text(
+              emoji,
+              textScaler: TextScaler.noScaling,
+              style: const TextStyle(
+                fontFamily: 'Denial Emoji',
+                fontFamilyFallback: ['Noto Color Emoji'],
+                fontSize: 22,
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _KeyboardToolbarButton extends StatelessWidget {
+  const _KeyboardToolbarButton({
+    required this.label,
+    required this.onTap,
+    required this.child,
+  });
+  final String label;
+  final VoidCallback onTap;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: label,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox(width: 44, height: 44, child: Center(child: child)),
+    ),
+  );
+}
+
+class _CandidateGrid extends StatelessWidget {
+  const _CandidateGrid({required this.words, required this.onSelected});
+  final List<String> words;
+  final ValueChanged<String> onSelected;
+  @override
+  Widget build(BuildContext context) => GridView.builder(
+    padding: const EdgeInsets.fromLTRB(6, 4, 6, 12),
+    itemCount: words.length,
+    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+      maxCrossAxisExtent: 140,
+      mainAxisExtent: 44,
+      crossAxisSpacing: 4,
+      mainAxisSpacing: 4,
+    ),
+    itemBuilder: (context, index) => Semantics(
+      button: true,
+      label: words[index],
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onSelected(words[index]),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: context.shellColors.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Text(
+                words[index],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 18,
+                  color: context.shellColors.panelText,
                 ),
               ),
             ),
           ),
-        ],
-        if (shortcuts != null)
-          _ShortcutsToggle(
-            width: _toggleWidth,
-            shown: shortcuts,
-            onTap: onShortcuts,
-          ),
-      ],
-    );
-  }
+        ),
+      ),
+    ),
+  );
 }
 
 class _ShortcutsToggle extends StatelessWidget {
@@ -1859,11 +2356,11 @@ class _ShortcutsToggle extends StatelessWidget {
               height: 40,
               decoration: BoxDecoration(
                 color: shown ? accent.container : null,
-                borderRadius: context.shellTheme.borderRadius(12),
+                borderRadius: BorderRadius.circular(6),
               ),
               child: Icon(
                 Icons.terminal_rounded,
-                size: 24,
+                size: 20,
                 color: shown
                     ? accent.onContainer
                     : context.shellColors.textSecondary,
@@ -1876,7 +2373,7 @@ class _ShortcutsToggle extends StatelessWidget {
   }
 }
 
-enum _OskLayer { letters, numbers, symbols }
+enum _OskLayer { letters, numbers, symbols, emoji }
 
 enum _OskControl {
   shift,

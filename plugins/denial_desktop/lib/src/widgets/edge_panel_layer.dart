@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:denial_flutter_sdk/platform.dart';
+import 'package:denial_flutter_sdk/localization.dart';
 import 'package:denial_flutter_sdk/models.dart'
     show DenialKeyboardConfiguration;
 import 'package:denial_flutter_sdk/settings.dart';
@@ -17,7 +18,7 @@ import 'package:denial_flutter_sdk/state.dart';
 import 'package:denial_flutter_sdk/motion.dart';
 import 'package:denial_flutter_sdk/shell_theme.dart';
 
-import 'liquid_pill.dart';
+import 'osk/floating_keyboard_frame.dart';
 import 'osk/osk_layouts.dart';
 import 'osk/shell_osk_panel.dart';
 import '../state/input_deck.dart';
@@ -87,19 +88,30 @@ class MobileKeyboardViewport extends ConsumerStatefulWidget {
 class _MobileKeyboardViewportState
     extends ConsumerState<MobileKeyboardViewport> {
   final _translation = ValueNotifier(Offset.zero);
+  Size _viewSize = Size.zero;
   double _panelHeight = 0;
+  bool _floating = false;
 
   void _updateTranslation(({double progress, double scroll}) position) {
     final keyboardOffset = _panelHeight * position.progress;
-    _translation.value = Offset(0, -position.scroll.clamp(0.0, keyboardOffset));
+    _translation.value = _floating
+        ? Offset.zero
+        : Offset(0, -position.scroll.clamp(0.0, keyboardOffset));
   }
 
-  ({double progress, double scroll}) _position(ReferenceShellState state) => (
-    progress: widget.appScene && state.primaryWindowHandlesKeyboard
-        ? 0.0
-        : state.edgePanelDragProgress,
-    scroll: state.edgePanelViewportScroll,
-  );
+  ({double progress, double scroll}) _position(ReferenceShellState state) {
+    final window = state.primaryWindow;
+    final handlesKeyboard =
+        state.primaryWindowHandlesKeyboard ||
+        (window != null &&
+            ReferenceShellMetrics.keyboardResizesWindow(window, _viewSize));
+    return (
+      progress: widget.appScene && handlesKeyboard
+          ? 0.0
+          : state.edgePanelDragProgress,
+      scroll: state.edgePanelViewportScroll,
+    );
+  }
 
   @override
   void dispose() {
@@ -109,6 +121,7 @@ class _MobileKeyboardViewportState
 
   @override
   Widget build(BuildContext context) {
+    _viewSize = MediaQuery.sizeOf(context);
     ref.listen(
       referenceShellProvider.select(_position),
       (_, next) => _updateTranslation(next),
@@ -118,6 +131,9 @@ class _MobileKeyboardViewportState
     );
     return LayoutBuilder(
       builder: (context, constraints) {
+        _floating = ReferenceShellMetrics.oskShortcutsAtSides(
+          constraints.biggest,
+        );
         _panelHeight = ReferenceShellMetrics.edgePanelHeight(
           constraints.biggest,
           shortcuts: shortcuts,
@@ -156,10 +172,13 @@ class KeyboardRide extends ConsumerStatefulWidget {
 class _KeyboardRideState extends ConsumerState<KeyboardRide> {
   final _translation = ValueNotifier(Offset.zero);
   double _panelHeight = 0;
+  bool _floating = false;
 
   void _update(double progress) {
     final keys = _panelHeight * progress + widget.gap - widget.clearance;
-    _translation.value = Offset(0, keys > 0 ? -keys : 0);
+    _translation.value = _floating
+        ? Offset.zero
+        : Offset(0, keys > 0 ? -keys : 0);
   }
 
   @override
@@ -173,6 +192,9 @@ class _KeyboardRideState extends ConsumerState<KeyboardRide> {
     ref.listen(
       referenceShellProvider.select((state) => state.edgePanelDragProgress),
       (_, progress) => _update(progress),
+    );
+    _floating = ReferenceShellMetrics.oskShortcutsAtSides(
+      MediaQuery.sizeOf(context),
     );
     _panelHeight = ReferenceShellMetrics.edgePanelHeight(
       MediaQuery.sizeOf(context),
@@ -203,6 +225,8 @@ class _EdgePanelLayerState extends ConsumerState<EdgePanelLayer>
   late final AnimationController _controller;
   final _translation = ValueNotifier(Offset.zero);
   double _panelHeight = 0;
+  double _travelHeight = 0;
+  bool _floating = false;
   bool _shown = false;
   bool _scrollReady = false;
 
@@ -231,10 +255,19 @@ class _EdgePanelLayerState extends ConsumerState<EdgePanelLayer>
   /// The view or the shortcut row changed the keyboard's height.
   void _measure() {
     final state = ref.read(referenceShellProvider);
+    final size = MediaQuery.sizeOf(context);
+    _floating = ReferenceShellMetrics.oskShortcutsAtSides(size);
     _panelHeight = ReferenceShellMetrics.edgePanelHeight(
       MediaQuery.sizeOf(context),
       shortcuts: state.oskShortcuts,
     );
+    _travelHeight = _floating
+        ? size.height -
+              ReferenceShellMetrics.floatingKeyboardLayout(
+                size,
+                state.floatingKeyboard,
+              ).inputRect.top
+        : _panelHeight;
     _updateTranslation();
     _reportMotion(state.edgePanelVisible);
   }
@@ -250,7 +283,7 @@ class _EdgePanelLayerState extends ConsumerState<EdgePanelLayer>
   /// how long the spring there takes, once per motion. A drag is reported
   /// when it is released.
   void _reportMotion(bool visible) {
-    final height = visible ? _panelHeight.round() : 0;
+    final height = visible && !_floating ? _panelHeight.round() : 0;
     if (height == _reportedHeight) return;
     _reportedHeight = height;
     ref
@@ -268,7 +301,7 @@ class _EdgePanelLayerState extends ConsumerState<EdgePanelLayer>
   void _updateTranslation() {
     _translation.value = Offset(
       0,
-      _panelHeight * (1 - unit(_controller.value)),
+      _travelHeight * (1 - unit(_controller.value)),
     );
   }
 
@@ -316,6 +349,15 @@ class _EdgePanelLayerState extends ConsumerState<EdgePanelLayer>
       referenceShellProvider.select((state) => state.oskShortcuts),
       (_, _) => _measure(),
     );
+    final placement = ref.watch(
+      referenceShellProvider.select((state) => state.floatingKeyboard),
+    );
+    final size = MediaQuery.sizeOf(context);
+    final floating = ReferenceShellMetrics.oskShortcutsAtSides(size);
+    final layout = ReferenceShellMetrics.floatingKeyboardLayout(size, placement);
+    _floating = floating;
+    _travelHeight = floating ? size.height - layout.inputRect.top : _panelHeight;
+    _updateTranslation();
 
     return SizedBox.expand(
       child: Stack(
@@ -328,94 +370,35 @@ class _EdgePanelLayerState extends ConsumerState<EdgePanelLayer>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  _EdgePanelScrollStrip(
-                    enabled: _scrollReady,
-                    thumb: widget.hints,
-                  ),
-                  RetainedTranslation(
-                    translation: _translation,
-                    child: const _EdgePanelSheet(),
-                  ),
+                  if (!floating)
+                    _EdgePanelScrollStrip(
+                      enabled: _scrollReady,
+                      thumb: widget.hints,
+                    ),
+                  if (floating)
+                    Positioned.fromRect(
+                      rect: layout.inputRect,
+                      child: RetainedTranslation(
+                        translation: _translation,
+                        child: FloatingKeyboardFrame(
+                          layout: layout,
+                          onResize: ref
+                              .read(referenceShellProvider.notifier)
+                              .setFloatingKeyboardPlacement,
+                          child: const _EdgePanelContent(floating: true),
+                        ),
+                      ),
+                    )
+                  else
+                    RetainedTranslation(
+                      translation: _translation,
+                      child: const _EdgePanelSheet(),
+                    ),
                 ],
               ),
             ),
           ),
-          _EdgePanelGestureTarget(pill: widget.hints),
         ],
-      ),
-    );
-  }
-}
-
-class _EdgePanelGestureTarget extends ConsumerWidget {
-  const _EdgePanelGestureTarget({required this.pill});
-
-  /// A pill like the home pill, on the same line, marks where the swipe
-  /// starts: between the home pill's area and the right edge.
-  final bool pill;
-
-  static const double _pillWidth = 48;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final (edgePanelVisible, locked) = ref.watch(
-      referenceShellProvider.select(
-        (state) => (state.edgePanelVisible, state.lockLayerVisible),
-      ),
-    );
-    final controller = ref.read(referenceShellProvider.notifier);
-    final size = MediaQuery.sizeOf(context);
-    final target = ReferenceShellMetrics.edgePanelGestureRect(size);
-    final free = math.max(
-      target.left,
-      ReferenceShellMetrics.gestureRect(size).right,
-    );
-    return Positioned(
-      right: 0,
-      bottom: ReferenceShellMetrics.gestureBottomInset,
-      width: ReferenceShellMetrics.edgePanelGestureWidth,
-      height: ReferenceShellMetrics.edgePanelGestureHeight,
-      child: TextFieldTapRegion(
-        child: IgnorePointer(
-          ignoring: edgePanelVisible,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onVerticalDragStart: (_) => controller.startEdgePanelDrag(),
-            onVerticalDragUpdate: (details) {
-              controller.updateEdgePanelDrag(Offset(0.0, details.delta.dy));
-            },
-            onVerticalDragEnd: (details) {
-              controller.endEdgePanelDrag(details.primaryVelocity ?? 0.0);
-            },
-            onVerticalDragCancel: () => controller.endEdgePanelDrag(0.0),
-            child: !pill || edgePanelVisible || locked
-                ? const SizedBox.expand()
-                : Stack(
-                    children: [
-                      Positioned(
-                        left:
-                            (free + size.width) / 2 -
-                            _pillWidth / 2 -
-                            target.left,
-                        bottom:
-                            ReferenceShellMetrics.gesturePillCentre -
-                            ReferenceShellMetrics.gestureBottomInset -
-                            PillLiquid.restThickness / 2,
-                        width: _pillWidth,
-                        height: PillLiquid.restThickness,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: context.shellColors.gesturePill,
-                            borderRadius: BorderRadius.circular(
-                              PillLiquid.restThickness / 2,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-          ),
-        ),
       ),
     );
   }
@@ -452,17 +435,22 @@ class _EdgePanelScrollStrip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (edgePanelVisible, shortcuts) = ref.watch(
+    final (edgePanelVisible, shortcuts, window) = ref.watch(
       referenceShellProvider.select(
-        (state) => (state.edgePanelVisible, state.oskShortcuts),
+        (state) =>
+            (state.edgePanelVisible, state.oskShortcuts, state.inputWindow),
       ),
     );
-    if (!edgePanelVisible || !enabled) {
+    final size = MediaQuery.sizeOf(context);
+    if (!edgePanelVisible ||
+        !enabled ||
+        window != null &&
+            (window.keyboardInset ||
+                ReferenceShellMetrics.keyboardResizesWindow(window, size))) {
       return const SizedBox.expand();
     }
 
     final controller = ref.read(referenceShellProvider.notifier);
-    final size = MediaQuery.sizeOf(context);
     final panelHeight = ReferenceShellMetrics.edgePanelHeight(
       size,
       shortcuts: shortcuts,
@@ -632,7 +620,8 @@ class _EdgePanelSheet extends ConsumerWidget {
 }
 
 class _EdgePanelContent extends ConsumerWidget {
-  const _EdgePanelContent();
+  const _EdgePanelContent({this.floating = false});
+  final bool floating;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -664,9 +653,9 @@ class _EdgePanelContent extends ConsumerWidget {
         ShellBackdropBlur(
           separateChild: true,
           blur: theme.effectivePanelOpacity < 1.0,
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(theme.panelRadius),
-          ),
+          borderRadius: floating
+              ? BorderRadius.circular(16)
+              : BorderRadius.vertical(top: Radius.circular(theme.panelRadius)),
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: theme.panelColor(context.shellColors.panelBackground),
@@ -682,6 +671,14 @@ class _EdgePanelContent extends ConsumerWidget {
           // editor before its command is delivered.
           child: TextFieldTapRegion(
             child: ShellOskPanel(
+              floating: floating,
+              onMove: floating
+                  ? (delta) => controller.moveFloatingKeyboard(
+                      delta,
+                      MediaQuery.sizeOf(context),
+                    )
+                  : null,
+              onDismiss: controller.dismissEdgePanel,
               layout: oskLetterLayout(layout.layout, layout.variant),
               layoutName: layout.label,
               onNextLayout: switches ? bridge.nextKeyboardLayout : null,

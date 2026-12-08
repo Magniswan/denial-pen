@@ -51,6 +51,7 @@ class ReferenceInputLayoutCoordinator {
       viewSize,
       edgePanelProgress,
       shortcuts: shortcuts,
+      floating: state.floatingKeyboard,
     );
     List<Rect> softwareKeyboardRegions({required bool scrollStripVisible}) =>
         ReferenceShellMetrics.softwareKeyboardRegions(
@@ -58,6 +59,7 @@ class ReferenceInputLayoutCoordinator {
           progress: edgePanelProgress,
           scrollStripVisible: scrollStripVisible,
           shortcuts: shortcuts,
+          floating: state.floatingKeyboard,
         );
     // The calls app's window over the lock screen takes its touches; the
     // keyboard stays with the lock screen.
@@ -136,13 +138,21 @@ class ReferenceInputLayoutCoordinator {
 
     // An app laid out around the keyboard stays in place, so its input
     // regions do too, and there is no lifted scene for the strip to pan.
-    final appLifted = !state.primaryWindowHandlesKeyboard;
+    final floatingKeyboard = ReferenceShellMetrics.oskShortcutsAtSides(
+      viewSize,
+    );
+    final primaryWindow = state.primaryWindow;
+    final appResizes =
+        primaryWindow != null &&
+        ReferenceShellMetrics.keyboardResizesWindow(primaryWindow, viewSize);
+    final appLifted =
+        !state.primaryWindowHandlesKeyboard && !floatingKeyboard && !appResizes;
     final contentOffset = edgePanelActive && appLifted
         ? state.edgePanelViewportScroll
               .clamp(0.0, edgePanelRect.height)
               .toDouble()
         : 0.0;
-    final inputBottom = edgePanelActive
+    final inputBottom = edgePanelActive && !floatingKeyboard
         ? edgePanelRect.top.clamp(0.0, viewSize.height).toDouble()
         : viewSize.height;
     final inputWindow = state.inputWindow;
@@ -174,8 +184,7 @@ class ReferenceInputLayoutCoordinator {
           ),
       ] else ...[
         if (!statusEdge) ReferenceShellMetrics.statusRect(viewSize),
-        ReferenceShellMetrics.gestureRect(viewSize),
-        ReferenceShellMetrics.edgePanelGestureRect(viewSize),
+        if (!statusEdge) ReferenceShellMetrics.gestureRect(viewSize),
       ],
       // Child regions are in scene coordinates.
       for (final region in interactions.childRegions)
@@ -190,6 +199,18 @@ class ReferenceInputLayoutCoordinator {
         ? const <InputEdgeSwipeRegion>[]
         : <InputEdgeSwipeRegion>[
             ..._backGestureRegions(viewSize, inputBottom),
+            if (statusEdge && !edgePanelActive)
+              InputEdgeSwipeRegion(
+                rect: ReferenceShellMetrics.gestureRect(viewSize).intersect(
+                  Rect.fromLTRB(
+                    0,
+                    viewSize.height - 16,
+                    viewSize.width,
+                    viewSize.height,
+                  ),
+                ),
+                edge: InputEdge.bottom,
+              ),
             if (statusEdge)
               InputEdgeSwipeRegion(
                 rect: ReferenceShellMetrics.statusRect(viewSize),
@@ -205,6 +226,12 @@ class ReferenceInputLayoutCoordinator {
             contentOffset: contentOffset,
             inputBottom: inputBottom,
             topInset: topInset,
+            keyboardClearance: ReferenceShellMetrics.mobileKeyboardClearance(
+              inputWindow,
+              viewSize,
+              visible: state.edgePanelVisible,
+              shortcuts: shortcuts,
+            ),
           );
 
     _publishInputLayout(
@@ -242,6 +269,7 @@ class ReferenceInputLayoutCoordinator {
     required double contentOffset,
     required double inputBottom,
     required double topInset,
+    double keyboardClearance = 0.0,
   }) {
     final frame = window.presentationCoordinateRect;
     final content = window.contentCoordinateRect;
@@ -250,12 +278,23 @@ class ReferenceInputLayoutCoordinator {
     }
     // Match the texture's top-centred BoxFit.cover, including the interval
     // between an output configure and the client's replacement buffer.
-    final widthScale = viewSize.width / frame.width;
-    final heightScale =
-        (viewSize.height - topInset).clamp(0.0, viewSize.height) / frame.height;
+    final stageSize = Size(
+      viewSize.width,
+      (viewSize.height - topInset - keyboardClearance).clamp(
+        1.0,
+        viewSize.height,
+      ),
+    );
+    final placement = ReferenceShellMetrics.mobileWindowFrame(
+      window,
+      stageSize,
+    );
+    final widthScale = placement.width / frame.width;
+    final heightScale = placement.height / frame.height;
     final scale = widthScale > heightScale ? widthScale : heightScale;
-    final frameLeft = (viewSize.width - frame.width * scale) / 2.0;
-    final frameTop = topInset - contentOffset;
+    final frameLeft =
+        placement.left + (placement.width - frame.width * scale) / 2.0;
+    final frameTop = placement.top + topInset - contentOffset;
     final fullContentRect = Rect.fromLTWH(
       frameLeft,
       frameTop,

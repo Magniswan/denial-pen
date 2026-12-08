@@ -193,6 +193,10 @@ fn names_shadow(mut events: &[u8]) -> bool {
 
 /// The capability, and whether only a change to /etc/shadow can alter it.
 fn probe() -> Result<(Capability, bool), String> {
+    if pen_password::enabled() {
+        // The worker checks the actual private credential again on each unlock.
+        return Ok((if pen_password::absent() { Capability::Unavailable } else { Capability::Available }, false));
+    }
     // An explicitly selected PAM stack can authenticate independently of a
     // local password. AccountsService cannot establish its capabilities.
     if configured_pam_service() != "login" {

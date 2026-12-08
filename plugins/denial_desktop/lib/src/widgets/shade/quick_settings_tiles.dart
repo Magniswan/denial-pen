@@ -114,6 +114,11 @@ class QuickSettingsTiles extends StatelessWidget {
         }
 
         final width = constraints.maxWidth;
+        final referenceScale = ShadeReferenceGeometry.scaleOf(context);
+        final view = MediaQuery.sizeOf(context);
+        if (width * referenceScale < 360 && view.height >= view.width) {
+          return _narrowGrid(context, width, reveal);
+        }
         final scale = (width / QuickSettingsGridMetrics.minimumWidth)
             .clamp(0.0, 1.0)
             .toDouble();
@@ -297,6 +302,133 @@ class QuickSettingsTiles extends StatelessWidget {
       },
     );
   }
+
+  Widget _narrowGrid(
+    BuildContext context,
+    double width,
+    Widget Function(int, Widget, {required (int, int) cell}) reveal,
+  ) {
+    final l10n = context.l10n;
+    final inverse = ShadeReferenceGeometry.inverseScaleOf(context);
+    final gap = 8 * inverse;
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+    final capsule = math.max(
+      56 * inverse,
+      (14 * 1.08 + 10.5) * textScale + 3 + 12 * inverse,
+    );
+    final row = math.max(78 * inverse, 52 * inverse + 12 * textScale);
+    final children = <Widget>[];
+    double top = 0;
+    void place(Widget child, double left, double y, double w, double h) {
+      final index = children.length;
+      children.add(
+        Positioned(
+          left: left,
+          top: y,
+          width: w,
+          height: h,
+          child: reveal(
+            index,
+            child,
+            cell: (math.min(index ~/ 2, 4), index % 2),
+          ),
+        ),
+      );
+    }
+
+    void wide(Widget child) {
+      place(child, 0, top, width, capsule);
+      top += capsule + gap;
+    }
+
+    wide(
+      QuickTile(
+        icon: Icons.wifi_rounded,
+        title: l10n.commonWifi,
+        subtitle: wifiSubtitle,
+        active: wifi,
+        enabled: wifiEnabled,
+        busy: wifiBusy,
+        onTap: onToggleWifi,
+        onDetails: onOpenWifi,
+        wide: true,
+      ),
+    );
+    wide(
+      QuickTile(
+        icon: Icons.bluetooth_rounded,
+        title: l10n.commonBluetooth,
+        subtitle: bluetoothSubtitle,
+        active: bluetooth,
+        enabled: bluetoothEnabled,
+        busy: bluetoothBusy,
+        onTap: onToggleBluetooth,
+        onDetails: onOpenBluetooth,
+        wide: true,
+      ),
+    );
+    final column = (width - gap) / 2;
+    final sliderHeight = 144 * inverse;
+    place(
+      brightnessControl ?? const SizedBox.expand(),
+      0,
+      top,
+      column,
+      sliderHeight,
+    );
+    place(
+      volumeControl ?? const SizedBox.expand(),
+      column + gap,
+      top,
+      column,
+      sliderHeight,
+    );
+    top += sliderHeight + gap;
+    if (mobileDataTile != null) wide(mobileDataTile!);
+    final tiles = <QuickTile>[
+      if (profile case final value?)
+        QuickTile(
+          icon: _profileIcon(value),
+          title: _profileLabel(value, l10n),
+          active: value != PowerProfile.balanced,
+          onTap: onCycleProfile,
+        ),
+      QuickTile(
+        icon: Icons.notifications_off_rounded,
+        title: l10n.quickSettingsSilent,
+        subtitle: dndReady
+            ? (dnd ? l10n.commonOn : l10n.quickSettingsNormal)
+            : l10n.commonLoading,
+        active: dnd,
+        enabled: dndReady,
+        onTap: onToggleDnd,
+      ),
+      if (spareTile != null) spareTile!,
+      ...footerTiles,
+    ];
+    var columnIndex = 0;
+    for (final tile in tiles) {
+      if (tile.wide) {
+        if (columnIndex != 0) {
+          top += row + gap;
+          columnIndex = 0;
+        }
+        wide(tile);
+      } else {
+        place(tile, columnIndex * (column + gap), top, column, row);
+        columnIndex++;
+        if (columnIndex == 2) {
+          top += row + gap;
+          columnIndex = 0;
+        }
+      }
+    }
+    if (columnIndex != 0) top += row + gap;
+    return SizedBox(
+      height: math.max(0, top - gap),
+      child: Stack(children: children),
+    );
+  }
 }
 
 /// A single quick-settings tile. Animates its surface between the off and
@@ -406,6 +538,7 @@ class _QuickTileState extends State<QuickTile>
       explicitChildNodes: widget.onDetails != null,
       enabled: widget.enabled,
       toggled: widget.active,
+      onLongPress: widget.onDetails,
       label: widget.subtitle == null
           ? widget.title
           : context.l10n.commonTitleAndSubtitle(widget.title, widget.subtitle!),
@@ -433,6 +566,7 @@ class _QuickTileState extends State<QuickTile>
           behavior: HitTestBehavior.opaque,
           onTapUp: widget.enabled ? _noteTap : null,
           onTap: widget.enabled ? widget.onTap : null,
+          onLongPress: widget.onDetails,
           // A tile repaints every frame its liquid moves. On its own layer
           // the other tiles keep their recorded pictures, and the engine
           // reuses what it rendered for them.
@@ -1050,10 +1184,10 @@ class _TileDetailsButtonState extends State<_TileDetailsButton> {
               border: _focused ? Border.all(color: accent) : null,
             ),
             child: SizedBox.square(
-              dimension: 24,
+              dimension: 44 * ShadeReferenceGeometry.inverseScaleOf(context),
               child: Icon(
                 Icons.chevron_right_rounded,
-                size: 17 * ShadeReferenceGeometry.inverseScaleOf(context),
+                size: 20 * ShadeReferenceGeometry.inverseScaleOf(context),
                 color: widget.foreground,
               ),
             ),

@@ -578,8 +578,9 @@ pub(crate) fn dispatch_shell_keyboard(
             height,
             duration_ms,
         } => {
-            let frontend = state.frontend_mut();
-            frontend.set_keyboard_height(*height, *duration_ms);
+            if state.frontend_mut().set_keyboard_height(*height, *duration_ms) {
+                state.scene_sync.mark_dirty();
+            }
             true
         }
         super::super::wire::KeyboardCommand::NextLayout => {

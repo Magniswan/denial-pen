@@ -313,7 +313,7 @@ impl PinStore {
         }
     }
 
-    fn change_lock(&self) -> io::Result<File> {
+    pub(super) fn change_lock(&self) -> io::Result<File> {
         use std::os::fd::AsRawFd;
         let directory = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         fs::DirBuilder::new()
@@ -337,7 +337,7 @@ impl PinStore {
 
     /// Writes a private sibling and renames it over the record, so a reader
     /// never sees a partial record and a crash keeps the previous one.
-    fn replace(&self, contents: &[u8]) -> io::Result<()> {
+    pub(super) fn replace(&self, contents: &[u8]) -> io::Result<()> {
         let directory = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         fs::DirBuilder::new()
             .recursive(true)
@@ -371,7 +371,7 @@ fn invalid_record() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid lock PIN record")
 }
 
-fn fill_random(bytes: &mut [u8]) -> io::Result<()> {
+pub(super) fn fill_random(bytes: &mut [u8]) -> io::Result<()> {
     let mut filled = 0;
     while filled < bytes.len() {
         // SAFETY: the pointer and length describe the unfilled tail of `bytes`.
@@ -447,8 +447,8 @@ pub(crate) fn run_settings() -> Result<(), Box<dyn Error>> {
         b"status" => status_event(&store),
         b"set" | b"clear" => {
             let password = secret("password input closed")?;
-            let mut backend = PamBackend::load()?;
-            if authenticate_password(&mut backend, &current_username(), &password)
+            let mut backend = default_backend();
+            if authenticate_password(&mut *backend, &current_username(), &password)
                 != BackendResult::Success
             {
                 json!({"event": "authentication-failed"})
