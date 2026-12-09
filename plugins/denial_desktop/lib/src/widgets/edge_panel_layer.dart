@@ -354,9 +354,14 @@ class _EdgePanelLayerState extends ConsumerState<EdgePanelLayer>
     );
     final size = MediaQuery.sizeOf(context);
     final floating = ReferenceShellMetrics.oskShortcutsAtSides(size);
-    final layout = ReferenceShellMetrics.floatingKeyboardLayout(size, placement);
+    final layout = ReferenceShellMetrics.floatingKeyboardLayout(
+      size,
+      placement,
+    );
     _floating = floating;
-    _travelHeight = floating ? size.height - layout.inputRect.top : _panelHeight;
+    _travelHeight = floating
+        ? size.height - layout.inputRect.top
+        : _panelHeight;
     _updateTranslation();
 
     return SizedBox.expand(
@@ -659,9 +664,6 @@ class _EdgePanelContent extends ConsumerWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: theme.panelColor(context.shellColors.panelBackground),
-              border: Border(
-                top: BorderSide(color: context.shellColors.hairline, width: 1),
-              ),
             ),
           ),
         ),

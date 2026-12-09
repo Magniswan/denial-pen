@@ -229,7 +229,6 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   bool _visible = true;
 
   _OskLayer _layer = _OskLayer.letters;
-  _OskLayer _layerBeforeEmoji = _OskLayer.letters;
   _Shift _shift = _Shift.off;
 
   /// Shift was set by automatic capitals, which may also clear it.
@@ -615,16 +614,6 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
   }
 
   bool get _usingPinyin => _pinyinEnabled && _pinyinAvailable;
-
-  bool get _canUseEmoji {
-    final input = _input;
-    return input != null &&
-        input.active &&
-        input.contentPurpose == _ContentType.purposeNormal &&
-        input.contentHint &
-                (_ContentType.hintHidden | _ContentType.hintSensitive) ==
-            0;
-  }
 
   Future<void> _togglePinyin() async {
     if (!_pinyinAvailable || _pinyinLoading) return;
@@ -1035,27 +1024,6 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
     });
   }
 
-  void _toggleEmoji() {
-    widget.onKeyDown?.call();
-    if (_spelling.isNotEmpty) _commitPinyin(_strip.value.first);
-    if (_layer == _OskLayer.emoji) {
-      _setLayer(_layerBeforeEmoji);
-    } else {
-      _layerBeforeEmoji = _layer;
-      _setLayer(_OskLayer.emoji);
-    }
-  }
-
-  void _insertEmoji(String emoji) {
-    widget.onKeyDown?.call();
-    widget.onKey?.call(ShellOskKeyIntent.text(emoji));
-    _update(() {
-      _ctrlArmed = false;
-      _altArmed = false;
-      _remember(emoji);
-    });
-  }
-
   /// Space or Enter: typed text, or a shortcut while Ctrl or Alt is armed.
   void _sendTyped(ShellOskKeyIntent intent, String text) {
     if (_ctrlArmed || _altArmed) {
@@ -1108,7 +1076,6 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
     _OskLayer.letters => _letterRows,
     _OskLayer.numbers => _numberRows,
     _OskLayer.symbols => _extraSymbolRows,
-    _OskLayer.emoji => _letterRows,
   };
 
   void _toggleShortcuts() {
@@ -1132,7 +1099,6 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
         final compact =
             constraints.maxWidth < 560 || constraints.maxHeight < 390;
         const stripHeight = FloatingKeyboardLayout.toolbarHeight;
-        final emojiOpen = _layer == _OskLayer.emoji;
         final horizontalPadding = OskKeyMetrics.horizontalPadding(
           constraints.maxWidth,
         );
@@ -1245,28 +1211,18 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
               child: ValueListenableBuilder<List<String>>(
                 valueListenable: suggestions,
                 builder: (context, words, _) => _SuggestionStrip(
-                  words: emojiOpen ? const [] : words,
+                  words: words,
                   onSelected: _pickSuggestion,
                   pinyinEnabled: _usingPinyin,
                   pinyinLoading: _pinyinLoading,
-                  onPinyin: _pinyinAvailable && !emojiOpen
-                      ? _togglePinyin
-                      : null,
-                  shortcuts: atSides || emojiOpen ? null : widget.shortcuts,
+                  onPinyin: _pinyinAvailable ? _togglePinyin : null,
+                  shortcuts: atSides ? null : widget.shortcuts,
                   onShortcuts: _toggleShortcuts,
                   spelling: _usingPinyin ? _spelling : '',
                   onMove: widget.onMove,
                   onDismiss: widget.onDismiss,
-                  emojiOpen: emojiOpen,
-                  onEmoji: _canUseEmoji ? _toggleEmoji : null,
-                  onEmojiBackspace: emojiOpen
-                      ? () {
-                          widget.onKeyDown?.call();
-                          _backspace();
-                        }
-                      : null,
                   expanded: _expandedCandidates,
-                  onExpand: !emojiOpen && _usingPinyin && _spelling.isNotEmpty
+                  onExpand: _usingPinyin && _spelling.isNotEmpty
                       ? () => setState(
                           () => _expandedCandidates = !_expandedCandidates,
                         )
@@ -1274,26 +1230,20 @@ class _ShellOskPanelState extends State<ShellOskPanel> {
                 ),
               ),
             ),
-            if (emojiOpen)
-              SizedBox.fromSize(
-                size: size,
-                child: _KeyboardEmojiGrid(onSelected: _insertEmoji),
-              )
-            else
-              ValueListenableBuilder<List<String>>(
-                valueListenable: suggestions,
-                child: keys,
-                builder: (context, words, child) =>
-                    _expandedCandidates && _usingPinyin && _spelling.isNotEmpty
-                    ? SizedBox.fromSize(
-                        size: size,
-                        child: _CandidateGrid(
-                          words: words,
-                          onSelected: _pickSuggestion,
-                        ),
-                      )
-                    : child!,
-              ),
+            ValueListenableBuilder<List<String>>(
+              valueListenable: suggestions,
+              child: keys,
+              builder: (context, words, child) =>
+                  _expandedCandidates && _usingPinyin && _spelling.isNotEmpty
+                  ? SizedBox.fromSize(
+                      size: size,
+                      child: _CandidateGrid(
+                        words: words,
+                        onSelected: _pickSuggestion,
+                      ),
+                    )
+                  : child!,
+            ),
           ],
         );
       },
@@ -1920,9 +1870,6 @@ class _SuggestionStrip extends StatelessWidget {
     required this.spelling,
     this.onMove,
     this.onDismiss,
-    required this.emojiOpen,
-    this.onEmoji,
-    this.onEmojiBackspace,
     required this.expanded,
     this.onExpand,
   });
@@ -1936,9 +1883,6 @@ class _SuggestionStrip extends StatelessWidget {
   final String spelling;
   final ValueChanged<Offset>? onMove;
   final VoidCallback? onDismiss;
-  final bool emojiOpen;
-  final VoidCallback? onEmoji;
-  final VoidCallback? onEmojiBackspace;
   final bool expanded;
   final VoidCallback? onExpand;
 
@@ -1948,18 +1892,6 @@ class _SuggestionStrip extends StatelessWidget {
     final accent = context.shellTheme.accentPalette;
     final row = Row(
       children: [
-        if (onMove != null)
-          Semantics(
-            label: '拖动键盘',
-            child: SizedBox(
-              width: 44,
-              child: Icon(
-                Icons.drag_handle_rounded,
-                size: 20,
-                color: colors.textSecondary,
-              ),
-            ),
-          ),
         if (onPinyin != null)
           _KeyboardToolbarButton(
             label: pinyinLoading
@@ -2083,28 +2015,6 @@ class _SuggestionStrip extends StatelessWidget {
           )
         else if (shortcuts != null)
           _ShortcutsToggle(width: 44, shown: shortcuts!, onTap: onShortcuts),
-        if (onEmoji != null)
-          _KeyboardToolbarButton(
-            label: emojiOpen ? '返回键盘' : '表情',
-            onTap: onEmoji!,
-            child: Icon(
-              emojiOpen
-                  ? Icons.keyboard_rounded
-                  : Icons.emoji_emotions_outlined,
-              size: 22,
-              color: colors.panelText,
-            ),
-          ),
-        if (onEmojiBackspace != null)
-          _KeyboardToolbarButton(
-            label: context.l10n.lockKeyboardBackspace,
-            onTap: onEmojiBackspace!,
-            child: Icon(
-              Icons.backspace_outlined,
-              size: 20,
-              color: colors.panelText,
-            ),
-          ),
         if (onDismiss != null)
           _KeyboardToolbarButton(
             label: context.l10n.lockHideOnScreenKeyboard,
@@ -2126,139 +2036,6 @@ class _SuggestionStrip extends StatelessWidget {
       child: row,
     );
   }
-}
-
-class _KeyboardEmojiGrid extends StatelessWidget {
-  const _KeyboardEmojiGrid({required this.onSelected});
-
-  final ValueChanged<String> onSelected;
-
-  static const _emoji = [
-    '😀',
-    '😃',
-    '😄',
-    '😁',
-    '😆',
-    '😅',
-    '😂',
-    '🤣',
-    '🙂',
-    '🙃',
-    '😉',
-    '😊',
-    '🥰',
-    '😍',
-    '😘',
-    '😋',
-    '😜',
-    '🤪',
-    '🤔',
-    '🫡',
-    '🤫',
-    '😐',
-    '🙄',
-    '😏',
-    '😌',
-    '😴',
-    '😷',
-    '🤯',
-    '😎',
-    '🥳',
-    '😳',
-    '🥺',
-    '🥹',
-    '😢',
-    '😭',
-    '😤',
-    '😡',
-    '😱',
-    '🤗',
-    '🤝',
-    '👋',
-    '✋',
-    '👌',
-    '✌️',
-    '🤞',
-    '👍',
-    '👍🏻',
-    '👍🏽',
-    '👎',
-    '👊',
-    '👏',
-    '🙌',
-    '🙏',
-    '🫶',
-    '💪',
-    '👀',
-    '👩‍💻',
-    '👨‍👩‍👧‍👦',
-    '🐱',
-    '🐶',
-    '🐼',
-    '🐈‍⬛',
-    '🌹',
-    '🌈',
-    '☀️',
-    '⭐',
-    '✨',
-    '🔥',
-    '🎉',
-    '🎂',
-    '🎁',
-    '🍉',
-    '🍔',
-    '🍵',
-    '☕',
-    '💯',
-    '✅',
-    '❌',
-    '❓',
-    '💤',
-    '💬',
-    '💔',
-    '❤️',
-    '🩷',
-    '🧡',
-    '💛',
-    '💚',
-    '💙',
-    '💜',
-    '🤍',
-    '🖤',
-    '❤️‍🔥',
-    '🇨🇳',
-  ];
-
-  @override
-  Widget build(BuildContext context) => GridView.builder(
-    padding: const EdgeInsets.fromLTRB(6, 4, 6, 24),
-    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-      maxCrossAxisExtent: 52,
-      mainAxisExtent: 42,
-    ),
-    itemCount: _emoji.length,
-    itemBuilder: (context, index) {
-      final emoji = _emoji[index];
-      return Semantics(
-        button: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => onSelected(emoji),
-          child: Center(
-            child: Text(
-              emoji,
-              textScaler: TextScaler.noScaling,
-              style: const TextStyle(
-                fontFamily: 'Denial Emoji',
-                fontFamilyFallback: ['Noto Color Emoji'],
-                fontSize: 22,
-              ),
-            ),
-          ),
-        ),
-      );
-    },
-  );
 }
 
 class _KeyboardToolbarButton extends StatelessWidget {
@@ -2373,7 +2150,7 @@ class _ShortcutsToggle extends StatelessWidget {
   }
 }
 
-enum _OskLayer { letters, numbers, symbols, emoji }
+enum _OskLayer { letters, numbers, symbols }
 
 enum _OskControl {
   shift,

@@ -154,7 +154,7 @@ class _FloatingKeyboardFrameState extends State<FloatingKeyboardFrame> {
                     layout: layout,
                     accent: theme.accent,
                     surface: context.shellColors.panelBackground,
-                    active: _drag != null || _hover != null,
+                    active: _drag != null,
                   ),
                 ),
               ),
@@ -189,6 +189,7 @@ class _KeyboardBorder extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (!active) return;
     final rect = (Offset.zero & size).deflate(
       FloatingKeyboardLayout.resizeOutset,
     );
@@ -201,13 +202,13 @@ class _KeyboardBorder extends CustomPainter {
       frame,
       pen
         ..color = surface
-        ..strokeWidth = active ? 5 : 4,
+        ..strokeWidth = 5,
     );
     canvas.drawRRect(
       frame,
       pen
-        ..color = accent.withValues(alpha: active ? 1 : 0.78)
-        ..strokeWidth = active ? 2.5 : 1.5,
+        ..color = accent
+        ..strokeWidth = 2.5,
     );
 
     final reach = math.min(20 * layout.scale, rect.shortestSide / 2);
@@ -218,7 +219,7 @@ class _KeyboardBorder extends CustomPainter {
       ..lineTo(reach, 0);
     pen
       ..color = accent
-      ..strokeWidth = active ? 4 : 3
+      ..strokeWidth = 4
       ..strokeCap = StrokeCap.round;
     for (final (origin, sx, sy) in [
       (rect.topLeft, 1.0, 1.0),
