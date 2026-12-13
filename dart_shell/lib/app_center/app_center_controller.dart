@@ -54,9 +54,15 @@ class AppCenterController extends ChangeNotifier {
     };
     notifyListeners();
     try {
-      await _invoke(action, app?.id);
+      final received = await _invoke(action, app?.id);
       if (action == 'install' || action == 'update' || action == 'remove') {
-        await _invoke('list', null);
+        progress = null;
+        activeId = null;
+        phase = '刷新应用列表';
+        notifyListeners();
+        if (!received) await _invoke('list', null);
+        phase = '同步桌面图标';
+        notifyListeners();
         await onChanged();
       }
     } on Exception catch (failure) {
@@ -69,7 +75,7 @@ class AppCenterController extends ChangeNotifier {
     }
   }
 
-  Future<void> _invoke(String action, String? id) async {
+  Future<bool> _invoke(String action, String? id) async {
     final process = await Process.start('/bin/sh', [
       bridge,
       action,
@@ -110,7 +116,7 @@ class AppCenterController extends ChangeNotifier {
             : lastLine,
       );
     }
-    if (action == 'list' || action == 'refresh') {
+    if (rows != null || action == 'list' || action == 'refresh') {
       if (rows == null) throw const FormatException('应用目录没有返回数据');
       apps = rows!;
       loaded = true;
@@ -123,22 +129,39 @@ class AppCenterController extends ChangeNotifier {
         throw Exception('桌面未能启动此应用');
       }
     }
+    return rows != null;
   }
 
   void _transfer(List<String> fields) {
     if (fields.length != 9) return;
-    final total = int.tryParse(fields[6]) ?? 0;
-    final done =
-        (int.tryParse(fields[5]) ?? 0) + (int.tryParse(fields[7]) ?? 0);
-    progress = total > 0 ? (done / total).clamp(0.0, 1.0) : null;
-    phase = switch (fields[1]) {
-      'download' || 'resume' => '正在下载',
-      'connect' => '连接服务器',
-      'verify' || 'check' => '正在校验',
-      'install' || 'ready' => '安装组件',
-      'configure' => '正在配置',
+    final stage = fields[1];
+    final removing = operation == 'remove';
+    final done = int.tryParse(fields[7]) ?? 0;
+    final size = int.tryParse(fields[8]) ?? 0;
+    final ready = int.tryParse(fields[3]) ?? 0;
+    final count = int.tryParse(fields[4]) ?? 0;
+    final step = count > 0 && ready < count ? ' · ${ready + 1}/$count' : '';
+    // Only the last two fields describe the actual transfer (including Zstd).
+    // The plan also counts installed components and uses gzip sizes.
+    progress = stage == 'download' && size > 0
+        ? (done / size).clamp(0.0, 1.0)
+        : null;
+    phase = switch (stage) {
+      'download' => '下载 ${_amount(done)}/${_amount(size)}',
+      'resume' => '校验断点数据',
+      'connect' => '连接下载服务器',
+      'verify' => '校验下载文件',
+      'check' => removing ? '卸载前校验$step' : '检查本地组件$step',
+      'ready' => removing ? '保留组件 · $ready/$count' : '组件就绪 · $ready/$count',
+      'install' => removing ? '恢复所需组件' : '解压组件$step',
+      'configure' => removing ? '正在移除应用' : '应用安装配置',
+      'sync' => '同步桌面图标',
       _ => phase,
     };
     notifyListeners();
   }
+
+  String _amount(int bytes) => bytes < 1048576
+      ? '${(bytes / 1024).ceil()} KB'
+      : '${(bytes / 1048576).toStringAsFixed(1)} MB';
 }
