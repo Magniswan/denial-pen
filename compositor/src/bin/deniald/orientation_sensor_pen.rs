@@ -66,8 +66,14 @@ pub(super) fn monitor(events: &Sender<Orientation>, demand: &Demand, path: &Path
         if next != candidate {
             candidate = next;
             since = Instant::now();
-        } else if next != Orientation::Undefined && since.elapsed() >= Duration::from_millis(500) {
-            if publish(events, &mut published, next).is_err() { return; }
+        } else if since.elapsed() >= Duration::from_millis(500) {
+            // Stable flat readings leave the screen alone. Re-arm deduplication
+            // so picking the pen up in the same direction is a fresh event.
+            if next == Orientation::Undefined {
+                published = None;
+            } else if publish(events, &mut published, next).is_err() {
+                return;
+            }
         }
         thread::sleep(Duration::from_millis(200));
     }

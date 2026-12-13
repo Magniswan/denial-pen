@@ -621,6 +621,7 @@ impl Session<'_, '_> {
     ) -> Result<(), Box<dyn Error>> {
         let Self {
             pending_sensor_rotation,
+            pen_rotation,
             output_configuration,
             active_output_confirmation,
             scanouts,
@@ -632,10 +633,18 @@ impl Session<'_, '_> {
             events,
             ..
         } = self;
-        let pending_sensor_rotation = *pending_sensor_rotation;
-        let requested_rotation = orientation_sensor::select_rotation(
-            pending_sensor_rotation,
+        let page = events.frontend().stock_pen_page_focused().then(|| {
+            let mount = output_configuration
+                .transforms
+                .get("DSI-1")
+                .copied()
+                .unwrap_or(OutputTransform::Normal);
+            OutputTransform::Rotate90.rotated_by(mount.inverse_rotation())
+        });
+        let requested_rotation = pen_rotation.select(
+            *pending_sensor_rotation,
             events.frontend().settings.locked_sensor_rotation(),
+            page,
         );
         if requested_rotation == output_configuration.sensor_rotation
             || scheduler.has_pending_scanout_work()

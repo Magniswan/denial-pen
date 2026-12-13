@@ -119,6 +119,39 @@ pub(super) struct MinimizedWindows {
 }
 
 impl WaylandFrontend {
+    /// The Orange firmware renders a fixed landscape page. Align the shell
+    /// gesture edges with that page while its window owns the phone screen.
+    #[cfg(feature = "flutter")]
+    pub(crate) fn stock_pen_page_focused(&self) -> bool {
+        use smithay::wayland::seat::WaylandFocus;
+        if !self.mobile_shell || self.windows_covered() {
+            return false;
+        }
+        // The notification shade temporarily takes keyboard focus on behalf
+        // of the shell. The underlying app still owns the page orientation.
+        let focus = if self.shell_captures_keyboard() {
+            self.shell_keyboard_focus.clone()
+        } else {
+            self.seat.get_keyboard().and_then(|k| k.current_focus())
+        };
+        let Some(focus) = focus else {
+            return false;
+        };
+        let Some(surface) = focus.wl_surface() else {
+            return false;
+        };
+        let Some(root) = self.owning_toplevel_surface(&surface) else {
+            return false;
+        };
+        !self.surface_is_minimized(&root.id())
+            && self.root_on_phone(&root.id())
+            && self.window_for_root_surface(&root).is_some_and(|window| {
+                ManagedWindow::new(&window)
+                    .and_then(|managed| managed.identity())
+                    .is_some_and(|identity| identity.app_id() == "pen.stock")
+            })
+    }
+
     fn frame_pace(&self, root: &ObjectId) -> FramePace {
         if self.surface_is_minimized(root) && self.root_on_phone(root) {
             FramePace::Paused

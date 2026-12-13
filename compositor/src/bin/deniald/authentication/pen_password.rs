@@ -1,4 +1,4 @@
-//! The Orange firmware has no PAM service. This credential belongs only to
+//! Supported pen firmware has no PAM service. This credential belongs only to
 //! its Denial session and is never consulted by the OS account helpers.
 use super::*;
 use argon2::Argon2;
@@ -16,9 +16,12 @@ pub(super) fn enabled() -> bool {
                 libc::getuid() == 0 && libc::geteuid() == 0 && libc::getgid() == libc::getegid()
             }
             && std::fs::read("/proc/device-tree/compatible").is_ok_and(|bytes| {
-                bytes
-                    .split(|b| *b == 0)
-                    .any(|name| name == b"rockchip,rk3562-orange-v10")
+                // Build-time allowlist. Never accept a board identity from the session environment.
+                let boards = option_env!("DENIAL_PEN_BOARDS")
+                    .unwrap_or("rockchip,rk3562-orange-v10;rockchip,rk3562-y02-v10");
+                bytes.split(|b| *b == 0).any(|name| {
+                    !name.is_empty() && boards.split(';').any(|board| board.as_bytes() == name)
+                })
             })
     })
 }

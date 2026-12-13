@@ -273,6 +273,7 @@ struct Session<'a, 'event_loop> {
     pending_output_confirmation_success: VecDeque<PendingOutputConfirmation>,
     active_output_confirmation: Option<ActiveOutputConfirmation>,
     pending_sensor_rotation: OutputTransform,
+    pen_rotation: orientation_sensor::PenPageRotation,
     orientation_sensor: Option<orientation_sensor::OrientationSensor>,
     outputs_disconnected: bool,
     deadline: Option<Instant>,
@@ -477,7 +478,8 @@ impl Session<'_, '_> {
             self.events.frontend_mut().settings.current_sensor_rotation =
                 self.output_configuration.sensor_rotation;
             if let Some(orientation) = self.events.pending_orientation.take() {
-                orientation.update_rotation(&mut self.pending_sensor_rotation);
+                self.pen_rotation
+                    .observe(orientation, &mut self.pending_sensor_rotation);
                 debug!(?orientation, rotation = ?self.pending_sensor_rotation, "observed device orientation");
             }
             if self.acknowledge_render_events()? {
@@ -1057,6 +1059,7 @@ pub(super) fn run_flutter_event_loop(
         pending_output_confirmation_success: VecDeque::new(),
         active_output_confirmation: None,
         pending_sensor_rotation,
+        pen_rotation: Default::default(),
         orientation_sensor,
         outputs_disconnected: false,
         deadline,

@@ -85,6 +85,43 @@ pub(super) fn select_rotation(
     locked.unwrap_or(latest)
 }
 
+/// The firmware page holds its orientation until the sensor publishes a
+/// fresh stable reading after exit. This never changes the user's lock.
+#[derive(Default)]
+pub(super) struct PenPageRotation {
+    held: Option<OutputTransform>,
+}
+
+impl PenPageRotation {
+    pub(super) fn observe(&mut self, reading: Orientation, latest: &mut OutputTransform) {
+        if reading != Orientation::Undefined {
+            // Picking up a flat pen can produce the same value as the initial
+            // output transform. The event itself makes this reading fresh.
+            self.held = None;
+            reading.update_rotation(latest);
+        }
+    }
+
+    pub(super) fn select(
+        &mut self,
+        sensor: OutputTransform,
+        locked: Option<OutputTransform>,
+        page: Option<OutputTransform>,
+    ) -> OutputTransform {
+        if let Some(target) = page {
+            self.held = Some(target);
+            return target;
+        }
+        if let Some(target) = self.held
+            && locked.is_none()
+        {
+            return target;
+        }
+        self.held = None;
+        select_rotation(sensor, locked)
+    }
+}
+
 pub(super) struct OrientationSensor {
     demand: Arc<Demand>,
     _worker: JoinHandle<()>,
@@ -322,6 +359,47 @@ fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pen_page_holds_until_a_fresh_sensor_change_after_exit() {
+        use OutputTransform::{Normal, Rotate90, Rotate180, Rotate270};
+        let mut policy = PenPageRotation::default();
+        let mut latest = Normal;
+        assert_eq!(policy.select(latest, None, None), Normal);
+        assert_eq!(policy.select(latest, None, Some(Rotate90)), Rotate90);
+        policy.observe(Orientation::RightUp, &mut latest);
+        assert_eq!(latest, Rotate270);
+        assert_eq!(policy.select(latest, None, Some(Rotate90)), Rotate90);
+        for _ in 0..3 {
+            assert_eq!(policy.select(latest, None, None), Rotate90);
+        }
+        policy.observe(Orientation::BottomUp, &mut latest);
+        assert_eq!(policy.select(latest, None, None), Rotate180);
+        policy.observe(Orientation::Normal, &mut latest);
+        assert_eq!(policy.select(latest, None, None), Normal);
+    }
+
+    #[test]
+    fn picking_up_a_flat_pen_releases_the_page_even_at_the_initial_rotation() {
+        use OutputTransform::{Normal, Rotate90};
+        let mut latest = Normal;
+        let mut policy = PenPageRotation::default();
+        assert_eq!(policy.select(latest, None, Some(Rotate90)), Rotate90);
+        policy.observe(Orientation::Undefined, &mut latest);
+        assert_eq!(policy.select(latest, None, None), Rotate90);
+        policy.observe(Orientation::Normal, &mut latest);
+        assert_eq!(policy.select(latest, None, None), Normal);
+    }
+
+    #[test]
+    fn pen_page_respects_an_explicit_user_lock_outside_the_page() {
+        use OutputTransform::{Normal, Rotate90, Rotate180};
+        let mut policy = PenPageRotation::default();
+        let locked = Some(Rotate180);
+        assert_eq!(policy.select(Normal, locked, Some(Rotate90)), Rotate90);
+        assert_eq!(policy.select(Normal, locked, None), Rotate180);
+        assert_eq!(policy.select(Normal, None, None), Normal);
+    }
 
     #[test]
     fn rotation_lock_coalescing_keeps_valid_reading_before_service_loss() {
